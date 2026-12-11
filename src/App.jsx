@@ -248,6 +248,10 @@ function addStatusFilterConstraint(constraints, statusFilter) {
 }
 
 
+// Sản phẩm khách đang giữ để thanh toán (chưa bấm "Đã thanh toán")
+const PENDING_PAYMENT_PRODUCT_STATUSES = ["reserved", "customer_payment", "pending_payment"];
+const ADMIN_PENDING_PAY_LIMIT = 100;
+
 const PRODUCT_STATS_COLLECTION = "stats";
 const PRODUCT_STATS_DOC_ID = "main";
 
@@ -369,6 +373,7 @@ export default function App() {
 
   const [products, setProducts] = useState([]);
   const [orders, setOrders] = useState([]);
+  const [holdOrders, setHoldOrders] = useState([]);
   const [settings, setSettings] = useState({ paymentMinutes: DEFAULT_PAYMENT_MINUTES });
   const [productStats, setProductStats] = useState(emptyProductStats);
 
@@ -382,7 +387,10 @@ const [buyerDistrict, setBuyerDistrict] = useState(savedCustomerInfo.buyerDistri
 const [buyerWard, setBuyerWard] = useState(savedCustomerInfo.buyerWard);
 
 const [buyerAddress, setBuyerAddress] = useState(savedCustomerInfo.buyerAddress);
-  const [showBuyerForm, setShowBuyerForm] = useState(true);
+  // Đã có đủ thông tin lưu từ lần trước thì thu gọn form cho gọn màn hình
+  const [showBuyerForm, setShowBuyerForm] = useState(
+    () => ![savedCustomerInfo.buyerIg, savedCustomerInfo.buyerFullName, savedCustomerInfo.buyerPhone, savedCustomerInfo.buyerAddress, savedCustomerInfo.buyerWard, savedCustomerInfo.buyerDistrict, savedCustomerInfo.buyerProvince].every((v) => String(v || "").trim())
+  );
 
   const [selectedOrderId, setSelectedOrderId] = useState(getSavedPaymentOrderId);
   const [instantPaymentOrder, setInstantPaymentOrder] = useState(null);
@@ -539,25 +547,29 @@ const addressError = addressValidationMessage(fullAddress);
 
     const rawSearch = (isAdminProductsView ? adminProductSearch : search).trim();
     const cleanSearch = normalizeProductId(rawSearch);
-    if (!cleanSearch) {
+    // Bộ lọc "Chờ thanh toán" của admin: liệt kê mọi sản phẩm đang được khách giữ, không cần nhập ID
+    const isPendingPayFilter = isAdminProductsView && adminStatusFilter === "pending_pay";
+    if (!cleanSearch && !isPendingPayFilter) {
       setProducts([]);
       return undefined;
     }
 
     let unsubscribe = null;
     const timer = window.setTimeout(() => {
-      const productsQuery = query(
-        collection(db, "products"),
-        where("idNumber", "==", Number(cleanSearch)),
-        limit(1)
-      );
+      const productsQuery = isPendingPayFilter
+        ? query(collection(db, "products"), where("status", "in", PENDING_PAYMENT_PRODUCT_STATUSES), limit(ADMIN_PENDING_PAY_LIMIT))
+        : query(
+            collection(db, "products"),
+            where("idNumber", "==", Number(cleanSearch)),
+            limit(1)
+          );
 
       unsubscribe = onSnapshot(
         productsQuery,
         (snapshot) => {
           const list = snapshot.docs
             .map((item) => ({ id: item.id, ...item.data() }))
-            .filter((product) => normalizeProductId(product.idCode) === cleanSearch);
+            .filter((product) => isPendingPayFilter || normalizeProductId(product.idCode) === cleanSearch);
           setProducts(list);
         },
         (error) => {
@@ -572,7 +584,7 @@ const addressError = addressValidationMessage(fullAddress);
       window.clearTimeout(timer);
       if (unsubscribe) unsubscribe();
     };
-  }, [mode, adminUnlocked, pageVisible, search, adminProductSearch]);
+  }, [mode, adminUnlocked, pageVisible, search, adminProductSearch, adminStatusFilter]);
 
   function goToPrevAdminProductPage() {
     setAdminProductPage((value) => Math.max(1, value - 1));
@@ -642,6 +654,28 @@ const addressError = addressValidationMessage(fullAddress);
     };
   }, [mode, adminUnlocked]);
 
+  // Chỉ nghe các đơn đang giữ chỗ khi admin bật bộ lọc "Chờ thanh toán" (để biết ai đang giữ sản phẩm).
+  useEffect(() => {
+    if (!(mode === "admin" && adminUnlocked && adminStatusFilter === "pending_pay")) {
+      setHoldOrders([]);
+      return undefined;
+    }
+    const holdQuery = query(
+      collection(db, "orders"),
+      where("status", "in", ["customer_payment", "pending_payment"]),
+      limit(ADMIN_PENDING_PAY_LIMIT)
+    );
+    const unsubscribe = onSnapshot(
+      holdQuery,
+      (snapshot) => setHoldOrders(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }))),
+      (error) => {
+        console.error("Lỗi nghe đơn đang giữ:", error);
+        showMessage("Không đọc được thông tin người đang giữ đơn.");
+      }
+    );
+    return () => unsubscribe();
+  }, [mode, adminUnlocked, adminStatusFilter]);
+
   // Customer/payment data keeps its own listener and is independent from admin tabs.
   useEffect(() => {
     if (mode === "admin" && adminUnlocked) return undefined;
@@ -695,26 +729,50 @@ const addressError = addressValidationMessage(fullAddress);
     setAdminScreen("main");
   }
 
+  // Cuộn lên form thông tin khách, đánh dấu ô còn thiếu và báo cho người dùng
+  function focusBuyerForm(message, fieldId) {
+    window.dispatchEvent(new Event("shop:show-info"));
+    setShowBuyerForm(true);
+    showMessage(message);
+    window.setTimeout(() => {
+      const section = document.getElementById("buyer-info-section");
+      const target = (fieldId && document.getElementById(fieldId)) || null;
+      (section || target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (section) {
+        section.classList.remove("flash-attention");
+        void section.offsetWidth;
+        section.classList.add("flash-attention");
+        window.setTimeout(() => section.classList.remove("flash-attention"), 1800);
+      }
+      if (target) {
+        target.classList.add("input-invalid");
+        window.setTimeout(() => target.classList.remove("input-invalid"), 3000);
+        window.setTimeout(() => target.focus({ preventScroll: true }), 450);
+      }
+    }, 60);
+  }
+
   async function handleBuy(product) {
     if (buyingProductId) return;
-    if (
- !buyerIg.trim() ||
- !buyerFullName.trim() ||
- !buyerPhone.trim() ||
- !buyerProvince.trim() ||
- !buyerDistrict.trim() ||
- !buyerWard.trim() ||
- !buyerAddress.trim()
-) {
-      showMessage("Vui lòng nhập đầy đủ Tên IG, Họ tên, SĐT, địa chỉ chi tiết, phường/xã, quận/huyện và tỉnh/thành phố.");
+    const missingField = [
+      [buyerIg, "buyer-ig"],
+      [buyerFullName, "buyer-name"],
+      [buyerPhone, "buyer-phone"],
+      [buyerAddress, "buyer-address"],
+      [buyerProvince, "buyer-province"],
+      [buyerDistrict, "buyer-district"],
+      [buyerWard, "buyer-ward"],
+    ].find(([value]) => !String(value || "").trim());
+    if (missingField) {
+      focusBuyerForm("Bạn chưa điền thông tin nhận hàng. Vui lòng nhập đầy đủ trước khi mua.", missingField[1]);
       return;
     }
     if (phoneError) {
-      showMessage(phoneError);
+      focusBuyerForm(phoneError, "buyer-phone");
       return;
     }
     if (addressError) {
-      showMessage(addressError);
+      focusBuyerForm(addressError, "buyer-ward");
       return;
     }
     if (product.status !== "available") {
@@ -808,6 +866,7 @@ const addressError = addressValidationMessage(fullAddress);
         transaction.set(orderRef, newOrder);
         transaction.update(productRef, {
           status: "reserved",
+          reservedByIg: newOrder.buyerIg,
           reservedUntil: newOrder.expiredAt,
           updatedAt: Date.now(),
         });
@@ -863,6 +922,18 @@ const addressError = addressValidationMessage(fullAddress);
     try {
       const response = await fetch(url, { mode: "cors" });
       const blob = await response.blob();
+
+      // Điện thoại: mở bảng chia sẻ để chọn "Lưu hình ảnh" vào album.
+      try {
+        const file = new File([blob], fileName, { type: blob.type || "image/png" });
+        if (navigator.canShare && navigator.canShare({ files: [file] })) {
+          await navigator.share({ files: [file], title: "Mã QR chuyển khoản" });
+          return;
+        }
+      } catch (shareError) {
+        if (shareError && shareError.name === "AbortError") return;
+      }
+
       const blobUrl = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = blobUrl;
@@ -966,6 +1037,7 @@ const addressError = addressValidationMessage(fullAddress);
       });
       batch.update(doc(db, "products", order.productId), {
         status: "available",
+        reservedByIg: null,
         reservedUntil: null,
         updatedAt: Date.now(),
       });
@@ -1011,6 +1083,7 @@ const addressError = addressValidationMessage(fullAddress);
         if (order.productId) {
           batch.update(doc(db, "products", order.productId), {
             status: "available",
+            reservedByIg: null,
             reservedUntil: null,
             updatedAt: Date.now(),
           });
@@ -1223,6 +1296,7 @@ async function confirmDeleteAdminProducts() {
         const batch = writeBatch(db);
         batch.update(doc(db, "products", product.id), {
           status: "available",
+          reservedByIg: null,
           reservedUntil: null,
           closedAt: null,
           updatedAt,
@@ -1423,7 +1497,7 @@ async function confirmDeleteAdminProducts() {
   }, [orders, now, selectedOrderId]);
 
   return (
-    <div className="app">
+    <div className={mode === "admin" ? "app admin-mode" : "app"}>
       <style>{`
         :root { --blue: #B3EBF2; --dark: #0f172a; --muted: #64748b; --line: #d9eef2; --bg: #f8fdff; --danger: #ef4444; --success: #16a34a; }
         * { box-sizing: border-box; }
@@ -1602,6 +1676,392 @@ async function confirmDeleteAdminProducts() {
         .admin-confirm-actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end; }
         @media (max-width: 850px) { .admin-grid { grid-template-columns: 1fr !important; } .admin-main-grid { grid-template-columns:1fr !important; } .form-grid { grid-template-columns: 1fr !important; } .customer-form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } .between { align-items: flex-start; } }
         @media (max-width: 720px) { .admin-confirm-grid { grid-template-columns:1fr; } .admin-confirm-actions { justify-content:flex-start; } .admin-stats-row { grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px; overflow:visible; } .admin-stat-action { grid-column:1 / -1; justify-content:flex-end; } .admin-sync-btn { min-height:32px; padding:6px 9px; font-size:11px; } .admin-stat { padding:7px 6px; border-radius:12px; } .admin-stat-label { font-size:9.5px; } .admin-stat-value { font-size:15px; } .admin-tabs { position:sticky; top:6px; z-index:5; } .app { padding:10px; } .header { border-radius:20px; } h1 { font-size:20px; } .grid-products { grid-template-columns: repeat(2, minmax(0,1fr)); gap:10px; } .product-code { font-size:28px; min-width:78px; padding:7px 10px; } .payment-layout { grid-template-columns: minmax(0, 1fr); } .qr-wrap { order:-1; } .tabs .btn { flex:1; } .filter-bar, .admin-product-toolbar { max-width:100%; overflow:hidden; } }
+
+        /* ===== UI REFRESH v2 (chỉ đổi giao diện, không đổi chức năng) ===== */
+        :root {
+          --brand: #0e7490; --brand-600: #0b6079; --brand-50: #ecfbfd; --brand-100: #d4f3f8;
+          --ink: #0b1f2a; --muted: #5b7080; --line: #e1edf1; --bg: #f4f9fb;
+          --radius-lg: 22px; --radius-md: 16px; --radius-sm: 12px;
+          --shadow-sm: 0 1px 2px rgba(11,31,42,.05), 0 4px 12px rgba(11,31,42,.05);
+          --shadow-md: 0 2px 4px rgba(11,31,42,.04), 0 12px 32px rgba(11,31,42,.09);
+          --ease: cubic-bezier(.2,.7,.2,1);
+        }
+        html { scroll-behavior:smooth; -webkit-text-size-adjust:100%; }
+        body { font-family: "Be Vietnam Pro", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color:var(--ink); background:var(--bg); -webkit-font-smoothing:antialiased; line-height:1.5; }
+        .app { padding:18px 14px 40px; background:
+          radial-gradient(900px 420px at 0% -10%, rgba(34,190,214,.20), transparent 60%),
+          radial-gradient(700px 380px at 100% 0%, rgba(14,116,144,.10), transparent 60%),
+          linear-gradient(180deg,#f6fbfd 0%,#eef6f9 100%); }
+        h1 { font-size:22px; font-weight:800; letter-spacing:-.3px; }
+        h2 { font-size:17px; font-weight:750; letter-spacing:-.2px; color:var(--ink); }
+        .muted { color:var(--muted); }
+        ::selection { background:rgba(14,116,144,.2); }
+        :focus-visible { outline:3px solid rgba(14,116,144,.35); outline-offset:2px; }
+
+        /* Header */
+        .header { border-radius:var(--radius-lg); padding:20px 20px; margin-bottom:18px;
+          background:
+            radial-gradient(420px 220px at 100% 0%, rgba(103,232,249,.45), transparent 65%),
+            linear-gradient(135deg,#082f3d 0%,#0b5568 60%,#0e7490 100%);
+          box-shadow:0 20px 48px rgba(8,47,61,.28); }
+        .header::after { width:220px; height:220px; right:-70px; top:-90px; background:rgba(255,255,255,.08); }
+        .header h1 { color:#fff; }
+        .header .muted { color:rgba(255,255,255,.8); }
+        .logo { width:52px; height:52px; border-radius:18px; background:linear-gradient(145deg,#ffffff,#d9f6fb); color:#0b5568; font-weight:900; letter-spacing:-.5px; box-shadow:0 10px 24px rgba(0,0,0,.22); }
+
+        /* Cards */
+        .card { background:rgba(255,255,255,.94); border:1px solid var(--line); border-radius:var(--radius-lg); padding:18px; box-shadow:var(--shadow-sm); backdrop-filter:none; }
+        .card + .card { margin-top:14px; }
+        .component-card::before { height:3px; background:linear-gradient(90deg,#22bed6,#0e7490 60%,transparent); }
+        .section-title { font-size:17px; font-weight:750; }
+        .section-subtitle { color:var(--muted); }
+
+        /* Buttons */
+        .btn { background:linear-gradient(180deg,#139ab8,#0e7490); color:#fff; border-radius:14px; padding:11px 16px; font-weight:700; letter-spacing:.1px; box-shadow:0 6px 16px rgba(14,116,144,.28), inset 0 1px 0 rgba(255,255,255,.22); transition:transform .18s var(--ease), box-shadow .18s var(--ease), filter .18s; }
+        .btn:hover { transform:translateY(-1px); filter:brightness(1.05); box-shadow:0 10px 22px rgba(14,116,144,.34), inset 0 1px 0 rgba(255,255,255,.22); }
+        .btn:active { transform:translateY(0) scale(.98); }
+        .btn:disabled { opacity:.5; cursor:not-allowed; transform:none; filter:none; box-shadow:none; }
+        .btn.secondary { background:#fff; color:var(--brand-600); border:1px solid var(--line); box-shadow:var(--shadow-sm); }
+        .btn.secondary:hover { background:var(--brand-50); border-color:var(--brand-100); }
+        .btn.danger { background:#fff1f2; color:#be123c; border:1px solid #fecdd3; box-shadow:none; }
+        .btn.success { background:#ecfdf5; color:#047857; border:1px solid #a7f3d0; box-shadow:none; }
+        .btn.small { padding:7px 11px; border-radius:11px; font-size:13px; }
+        .pagination .btn.active-page { background:var(--ink); color:#fff; box-shadow:none; }
+        .payment-confirm-btn { background:linear-gradient(180deg,#16a34a,#15803d); color:#fff; box-shadow:0 8px 18px rgba(21,128,61,.3); }
+        .payment-cancel-btn { background:#fff1f2; color:#be123c; border:1px solid #fecdd3; box-shadow:none; }
+        .icon-btn { border-radius:11px; border:1px solid var(--line); box-shadow:var(--shadow-sm); transition:transform .18s var(--ease), background .18s; }
+        .icon-btn:hover { background:var(--brand-50); }
+
+        /* Inputs */
+        .input, select.input, textarea.input { border:1.5px solid var(--line); background:#fff; border-radius:14px; padding:12px 14px; color:var(--ink); box-shadow:none; transition:border-color .18s, box-shadow .18s; }
+        .input::placeholder { color:#93a5b1; }
+        .input:hover { border-color:#c5dbe2; }
+        .input:focus { border-color:var(--brand); box-shadow:0 0 0 4px rgba(14,116,144,.14); }
+        .input:disabled { background:#f1f6f8; color:#94a3b0; }
+        .search-box svg { color:#7d93a1; left:14px; }
+        .input.search-input { padding-left:42px; }
+
+        /* Bố cục gọn: thẻ sản phẩm, tóm tắt form, nút sao chép */
+        /* ===== Trang admin ===== */
+        .admin-mode .header-photo { margin-bottom:14px; }
+
+        /* Thống kê thu gọn: 1 hàng nhỏ + nút đồng bộ dạng icon */
+        .admin-mode .admin-stats-row { grid-template-columns:repeat(4, minmax(0,1fr)) 36px; gap:6px; margin-bottom:10px; align-items:stretch; }
+        .admin-mode .admin-stat { padding:6px 6px 6px 10px; border-radius:12px; box-shadow:none; border:1px solid var(--line); display:flex; flex-direction:column-reverse; justify-content:center; gap:1px; }
+        .admin-mode .admin-stat::before { width:3px; }
+        .admin-mode .admin-stats-row .admin-stat-label { font-size:9.5px; font-weight:600; min-height:0; margin:0; line-height:1.15; }
+        .admin-mode .admin-stat-value { font-size:17px; line-height:1.1; }
+        .admin-mode .admin-stat-action { grid-column:auto !important; justify-content:center; }
+        .admin-mode .admin-sync-btn { width:36px; min-width:36px; height:100%; min-height:36px; padding:0; border-radius:12px; font-size:0; position:relative; }
+        .admin-mode .admin-sync-btn::before { content:"⟳"; font-size:19px; font-weight:700; line-height:1; color:var(--brand-600); }
+        .admin-mode .admin-sync-btn:hover::before { color:var(--brand); }
+        .admin-mode .header .btn.secondary { background:rgba(255,255,255,.14); color:#fff; border:1px solid rgba(255,255,255,.3); box-shadow:none; backdrop-filter:blur(6px); }
+        .admin-mode .header .btn.secondary:hover { background:rgba(255,255,255,.24); }
+
+        .admin-mode .admin-tabs { position:sticky; top:8px; z-index:20; padding:5px; gap:5px; border-radius:18px; box-shadow:var(--shadow-md); background:rgba(255,255,255,.92); backdrop-filter:blur(10px); }
+        .admin-mode .admin-tab { padding:11px 12px; font-size:14px; border-radius:13px; }
+
+        .admin-stats-row { gap:10px; }
+        .admin-stat { position:relative; overflow:hidden; padding:12px 12px 10px; border-radius:16px; background:#fff; }
+        .admin-stat::before { content:""; position:absolute; left:0; top:0; bottom:0; width:4px; background:var(--accent, var(--brand)); }
+        .admin-stat:nth-child(1) { --accent:#475569; }
+        .admin-stat:nth-child(2) { --accent:#16a34a; }
+        .admin-stat:nth-child(3) { --accent:#f59e0b; }
+        .admin-stat:nth-child(4) { --accent:#0e7490; }
+        .admin-stat-label { font-size:11px; letter-spacing:0; color:var(--muted); margin-bottom:4px; font-weight:700; }
+        .admin-compact-setting, .compact-setting, .admin-compact-setting label, .compact-setting label, .admin-compact-setting span, .compact-setting span { white-space:nowrap; }
+        .admin-mode .header .btn.secondary { white-space:nowrap; padding:8px 12px; font-size:13px; flex:0 0 auto; }
+        .admin-stats-row .admin-stat-label { white-space:normal; overflow:visible; text-overflow:clip; font-size:10.5px; line-height:1.2; min-height:2.4em; }
+        .admin-mode .header .between { flex-wrap:nowrap; align-items:center; }
+        .admin-stat-value { font-size:24px; line-height:1; letter-spacing:-.5px; color:var(--ink); }
+        .admin-sync-btn { background:#fff; color:var(--brand-600); border:1px solid var(--line); box-shadow:var(--shadow-sm); font-weight:700; }
+        .admin-sync-btn:hover { background:var(--brand-50); }
+
+        .admin-mode .card h2 { font-size:17px; font-weight:800; letter-spacing:-.2px; }
+        .admin-compact-setting, .compact-setting { padding:8px 12px; background:var(--brand-50); border:1px solid var(--brand-100); border-radius:14px; width:max-content; max-width:100%; }
+        .admin-mode form .input { background:#fbfdfe; }
+        .admin-mode .card .btn:not(.small):not(.secondary):not(.danger):not(.success) { min-height:46px; }
+        .admin-pending-summary-card { padding:12px; background:linear-gradient(180deg,#fffaf0,#fff); border-color:#fde7b0; }
+        .admin-pending-summary { background:#fff; border:1px solid #fde7b0; }
+        .admin-pending-count { background:linear-gradient(135deg,#f59e0b,#d97706); box-shadow:0 8px 18px rgba(217,119,6,.3); }
+        .admin-mode .empty-state { padding:22px 12px; }
+
+        .packing-list > .card, .admin-confirm-card { position:relative; border-left-width:4px; border-radius:18px; box-shadow:var(--shadow-sm) !important; }
+        .packing-list > .card:has(> .status.waiting) { border-left-color:#6366f1 !important; }
+        .packing-list > .card:has(> .status.available) { border-left-color:#16a34a !important; }
+        .admin-confirm-card { border-left-color:#f59e0b; }
+        .packing-list > .card p[style*="font-size: 17px"] { font-weight:750 !important; letter-spacing:-.2px; }
+        .packing-list > .card p[style*="font-size: 15px"] { font-weight:700 !important; color:var(--brand-600); }
+        .packing-list > .card > div > p:nth-child(3) { font-weight:600 !important; letter-spacing:.3px; font-variant-numeric:tabular-nums; }
+        .packing-list > .card .muted b, .admin-confirm-card b { color:var(--ink); }
+        .packing-toolbar .filter-pill { font-weight:700; }
+        .grid-products > .card + .card, .packing-list > .card + .card, .payment-view > .card + .card { margin-top:0; }
+        .packing-toolbar { flex-wrap:nowrap !important; gap:5px !important; padding:6px !important; }
+        .packing-toolbar .filter-pill { padding:8px 8px !important; font-size:12.5px; }
+        .packing-toolbar-icon { width:34px !important; height:34px !important; }
+        .packing-toolbar-icon:first-of-type { margin-left:auto; }
+        .pk-progress { padding:12px 14px !important; border-radius:18px; }
+        .pk-progress-top { display:flex; justify-content:space-between; align-items:baseline; gap:8px; font-size:14px; }
+        .pk-progress-top span { color:var(--muted); font-size:13px; }
+        .pk-progress-top span b { color:#15803d; font-size:18px; }
+        .pk-bar { height:10px; background:#e8f1f4; border-radius:999px; overflow:hidden; margin:8px 0 6px; }
+        .pk-bar i { display:block; height:100%; background:linear-gradient(90deg,#4ade80,#16a34a); border-radius:999px; transition:width .4s var(--ease); }
+        .pk-progress-note { margin:0; font-size:12.5px; color:var(--muted); }
+        .packing-list > .pk-card { padding:14px !important; border-left-width:5px !important; border-left-color:#6366f1 !important; border-radius:20px; display:grid; gap:11px; }
+        .packing-list > .pk-card.packed { border-left-color:#16a34a !important; background:#f7fdf9; }
+        .packing-list > .pk-card.packed .pk-ship, .packing-list > .pk-card.packed .pk-chip { opacity:.8; }
+        .pk-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+        .pk-ig { display:flex; align-items:center; gap:10px; min-width:0; }
+        .pk-avatar { flex:0 0 38px; height:38px; border-radius:50%; background:linear-gradient(135deg,#22bed6,#0e7490); color:#fff; display:grid; place-items:center; font-weight:800; font-size:17px; }
+        .pk-ig-name { display:block; font-size:16px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:170px; }
+        .pk-count { display:block; font-size:12px; color:var(--muted); }
+        .pk-ship { background:#f6fafb; border:1px solid var(--line); border-radius:14px; padding:10px 12px; display:grid; gap:4px; }
+        .pk-ship p { margin:0; }
+        .pk-name { font-size:16px; font-weight:700; }
+        .pk-phone { font-size:15px; font-weight:700; color:var(--brand-600); text-decoration:none; font-variant-numeric:tabular-nums; }
+        .pk-addr { font-size:13.5px; color:var(--muted); line-height:1.45; }
+        .pk-copy { margin-top:4px; border:1px dashed var(--brand-100); background:#fff; color:var(--brand-600); border-radius:10px; padding:8px 10px; font-weight:700; font-size:13px; cursor:pointer; }
+        .pk-copy:hover { background:var(--brand-50); }
+        .pk-items { display:flex; flex-wrap:wrap; gap:6px; }
+        .pk-name-row { display:flex; align-items:center; gap:8px; }
+        .pk-copy-icon { flex:0 0 auto; width:30px; height:30px; border-radius:9px; border:1px solid var(--brand-100); background:#fff; color:var(--brand-600); font-size:15px; font-weight:800; cursor:pointer; display:grid; place-items:center; }
+        .pk-copy-icon:hover { background:var(--brand-50); }
+        .pk-items-wrap { display:grid; gap:6px; }
+        .pk-items-title { margin:0; font-size:11.5px; font-weight:700; letter-spacing:.6px; text-transform:uppercase; color:var(--muted); }
+        .pk-chip { display:inline-flex; flex-direction:column; align-items:center; min-width:72px; background:linear-gradient(180deg,#f0fbfd,#d8f3f8); border:1.5px solid var(--brand-100); border-radius:14px; padding:6px 12px; line-height:1.15; }
+        .pk-chip b { font-size:24px; font-weight:900; color:var(--brand-600); letter-spacing:-.5px; }
+        .pk-chip small { font-size:11.5px; color:var(--muted); font-weight:600; }
+        .pk-total { display:flex; justify-content:space-between; align-items:center; gap:8px; padding-top:9px; border-top:1px dashed var(--line); font-size:13px; color:var(--muted); }
+        .pk-total b { font-size:19px; color:var(--ink); font-variant-numeric:tabular-nums; }
+        .pk-action { width:100%; min-height:46px; font-size:15px; border-radius:14px; }
+        .shop-card { padding:12px 12px 12px !important; gap:8px !important; border-radius:22px; }
+        .shop-card::before { height:5px; }
+        .sc-head { display:flex; align-items:center; justify-content:space-between; gap:6px; padding-top:2px; }
+        .sc-label { font-size:11px; font-weight:800; letter-spacing:1px; color:var(--muted); background:#eef3f5; border-radius:8px; padding:3px 7px; }
+        .sc-head .status { font-size:11px; padding:4px 8px; min-width:0; white-space:normal; text-align:center; line-height:1.2; }
+        .shop-card .product-code { font-size:40px; font-weight:900; padding:10px 8px; border-radius:16px; width:100%; letter-spacing:-1px; }
+        .sc-price { font-size:19px; font-weight:800; color:var(--ink); text-align:center; font-variant-numeric:tabular-nums; margin-top:2px; }
+        .shop-card .product-buy-btn { margin-top:2px; min-height:44px; font-size:14.5px; font-weight:800; border-radius:14px; }
+        .shop-card.sc-available .product-code { background:linear-gradient(180deg,#f0fdf4,#d9f7e4); border-color:#a7e9bf; color:#15803d; }
+        .shop-card.sc-available::before { background:linear-gradient(90deg,#4ade80,#16a34a); }
+        .shop-card.sc-reserved::before, .shop-card.sc-customer_payment::before, .shop-card.sc-pending_payment::before { background:linear-gradient(90deg,#fbbf24,#f59e0b); }
+        .shop-card.sc-reserved .product-code, .shop-card.sc-customer_payment .product-code, .shop-card.sc-pending_payment .product-code { background:linear-gradient(180deg,#fffbeb,#fef3c7); border-color:#fde68a; color:#b45309; }
+        .shop-card.sc-waiting_confirm::before { background:linear-gradient(90deg,#818cf8,#6366f1); }
+        .shop-card.sc-waiting_confirm .product-code { background:linear-gradient(180deg,#eef2ff,#e0e7ff); border-color:#c7d2fe; color:#4338ca; }
+        .shop-card.sc-sold::before { background:#cbd5e1; }
+        .shop-card.sc-sold .sc-price { color:#8aa0ac; text-decoration:line-through; }
+        .product-holder { margin:8px 0 0; padding:7px 10px; background:#fffbeb; border:1px solid #fde68a; border-radius:10px; font-size:12.5px; line-height:1.4; color:#92400e; word-break:break-word; }
+        .shop-tabs { display:grid; grid-template-columns:1fr 1fr; gap:6px; padding:5px; background:#e8f1f4; border-radius:18px; margin-bottom:-6px; }
+        .shop-tab { border:0; background:transparent; border-radius:14px; padding:9px 8px; display:flex; flex-direction:column; align-items:center; gap:2px; color:var(--muted); cursor:pointer; transition:background .2s, color .2s, box-shadow .2s; min-width:0; }
+        .shop-tab span { font-size:14px; font-weight:800; white-space:nowrap; }
+        .shop-tab small { font-size:11px; font-weight:600; opacity:.85; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .shop-tab.active { background:#fff; color:var(--brand-600); box-shadow:0 2px 10px rgba(14,116,144,.18); }
+        .shop-tab-panel { animation:fade-in .2s ease; }
+        .customer-orders-card.shop-tab-panel .customer-orders-summary { display:none; }
+        .cancel-modal { max-width:380px; padding:26px 22px 20px; text-align:center; border-radius:26px; background:linear-gradient(180deg,#fff1f2 0,#fff 110px); animation:thanks-pop .35s var(--ease) both; }
+        .cancel-icon { width:68px; height:68px; margin:0 auto 12px; border-radius:50%; background:#ffe4e6; color:#e11d48; display:grid; place-items:center; font-size:38px; font-weight:800; box-shadow:0 0 0 8px rgba(225,29,72,.09); }
+        .cancel-title { margin:0 0 4px; font-size:22px; font-weight:800; letter-spacing:-.3px; color:var(--ink); }
+        .cancel-sub { margin:0 0 12px; color:var(--muted); font-size:14px; }
+        .cancel-order { display:flex; gap:10px; margin:0 0 12px; }
+        .cancel-order > div { flex:1; background:#fff; border:1px solid #fecdd3; border-radius:14px; padding:9px 8px; }
+        .cancel-order span { display:block; font-size:11px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.6px; }
+        .cancel-order b { font-size:19px; color:#be123c; font-variant-numeric:tabular-nums; }
+        .cancel-note { margin:0 0 16px; font-size:13px; color:var(--muted); line-height:1.5; }
+        .cancel-actions { display:grid; gap:10px; }
+        .cancel-actions .btn { width:100%; min-height:48px; font-size:15px; border-radius:14px; }
+        .cancel-keep-btn { background:linear-gradient(135deg,#0e7490,#0891b2); color:#fff; border:0; }
+        .cancel-confirm-btn { background:#fff; color:#be123c; border:1.5px solid #fecdd3; }
+        .cancel-confirm-btn:hover { background:#fff1f2; }
+        .qr-save-btn { width:100%; max-width:320px; margin:6px auto 4px; display:flex; justify-content:center; align-items:center; gap:6px; }
+        .holder-box { background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #f59e0b; border-radius:12px; padding:9px 11px; font-size:13px; line-height:1.45; word-break:break-word; }
+        .holder-box p { margin:0; }
+        .holder-title { font-weight:800; color:#92400e; margin-bottom:3px !important; }
+        .holder-count { font-variant-numeric:tabular-nums; color:#b45309; margin-top:3px !important; }
+        .holder-count b { font-size:16px; }
+        .holder-count.expired { color:#b91c1c; font-weight:700; }
+        .holder-meta { color:var(--muted); font-size:12px; margin-top:3px !important; }
+        .admin-mode .grid-products { align-items:stretch; }
+        .admin-product-card { justify-content:flex-start; gap:10px; height:100%; }
+        .admin-product-card .product-price-status { flex-direction:column; justify-content:center; gap:5px; }
+        .admin-product-card .admin-actions { margin-top:auto; }
+        .admin-filter-pills { display:flex; gap:6px; margin:0 0 10px; padding:5px; background:#f1f7f9; border-radius:14px; }
+        .admin-filter-pills .filter-pill { flex:1; padding:9px 10px; font-size:13px; white-space:nowrap; text-align:center; }
+        .admin-mode .section-head .btn, .admin-mode .between > .btn { white-space:nowrap; flex:0 0 auto; }
+        .admin-confirm-card h3, .admin-confirm-card h4 { margin:0 0 6px; font-size:18px; font-weight:800; }
+        .packing-toolbar { flex-wrap:wrap; overflow:visible; gap:6px; }
+        .packing-toolbar .filter-pill { padding:9px 11px; }
+
+        /* Trang chủ khách: hero, tìm kiếm, hướng dẫn, thẻ sản phẩm */
+        .hero-chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; position:relative; z-index:1; }
+        .hero-chips span { display:inline-flex; align-items:center; gap:4px; padding:5px 10px; border-radius:999px; font-size:12px; font-weight:600; color:#fff; background:rgba(255,255,255,.16); border:1px solid rgba(255,255,255,.26); backdrop-filter:blur(6px); white-space:nowrap; }
+        .header .title { position:relative; z-index:1; }
+        .header-photo { min-height:124px; display:flex; flex-direction:column; justify-content:center; background:#0b3b4a; }
+        .header-photo::after { display:none; }
+        .header-photo > .between { position:relative; z-index:2; }
+        .header-slides { position:absolute; inset:0; z-index:0; }
+        .header-slide { position:absolute; inset:0; background-size:cover; background-repeat:no-repeat; opacity:0; transform:scale(1.06); transition:opacity 1.2s ease, transform 6s ease-out; }
+        .header-slide.active { opacity:1; transform:scale(1); }
+        .header-slides-shade { position:absolute; inset:0; background:linear-gradient(90deg, rgba(6,32,42,.82) 0%, rgba(6,32,42,.55) 55%, rgba(6,32,42,.18) 100%); }
+        .header-photo h1 { text-shadow:0 2px 12px rgba(0,0,0,.45); }
+        .header-photo .shop-title { font-size:17px; line-height:1.2; font-weight:800; letter-spacing:-.2px; }
+        .header-photo .logo { width:44px; height:44px; border-radius:15px; font-size:15px; }
+        .header-photo .title { gap:10px; }
+        .header-slides-shade { background:linear-gradient(90deg, rgba(6,32,42,.78) 0%, rgba(6,32,42,.4) 32%, rgba(6,32,42,0) 62%); }
+        @media (prefers-reduced-motion: reduce) { .header-slide { transition:opacity 1.2s ease; transform:none; } }
+        .header { padding-top:16px; padding-bottom:16px; }
+        .shop-view .section-head { margin-bottom:6px; }
+        .shop-search-card { background:linear-gradient(180deg,#ffffff 0%,#f3fbfd 100%); border-color:var(--brand-100); box-shadow:var(--shadow-md); }
+        .shop-search-card .search-input { min-height:54px; font-size:17px; font-weight:600; letter-spacing:.2px; border-radius:16px; border-width:2px; border-color:var(--brand-100); }
+        .shop-search-card .search-box svg { width:20px; height:20px; color:var(--brand); }
+        .shop-steps { list-style:none; margin:4px 0 0; padding:0; display:grid; gap:10px; }
+        .shop-steps li { display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:#fff; border:1px solid var(--line); border-radius:16px; }
+        .shop-steps li > span { flex:0 0 30px; height:30px; border-radius:10px; display:grid; place-items:center; font-weight:800; font-size:14px; color:#fff; background:linear-gradient(180deg,#139ab8,#0e7490); box-shadow:0 4px 10px rgba(14,116,144,.28); }
+        .shop-steps li.clickable { padding:0; }
+        .shop-step-btn { width:100%; display:flex; align-items:center; gap:12px; padding:12px 14px; border:0; background:transparent; text-align:left; cursor:pointer; border-radius:16px; color:inherit; transition:background .18s, transform .18s var(--ease); }
+        .shop-step-btn > span { flex:0 0 30px; height:30px; border-radius:10px; display:grid; place-items:center; font-weight:800; font-size:14px; color:#fff; background:linear-gradient(180deg,#139ab8,#0e7490); box-shadow:0 4px 10px rgba(14,116,144,.28); }
+        .shop-step-btn > div { flex:1; min-width:0; }
+        .shop-step-btn > i { font-style:normal; font-size:26px; line-height:1; color:var(--brand); font-weight:300; transition:transform .18s var(--ease); }
+        .shop-step-btn:hover { background:var(--brand-50); }
+        .shop-step-btn:hover > i { transform:translateX(3px); }
+        .shop-step-btn:active { transform:scale(.985); }
+        .shop-steps li.clickable { border-color:var(--brand-100); }
+        .shop-steps b { font-size:14px; color:var(--ink); }
+        .shop-steps p { margin:2px 0 0; font-size:12.5px; color:var(--muted); line-height:1.45; }
+        .shop-empty { padding:22px 14px; }
+        .shop-empty-icon { font-size:30px; margin-bottom:6px; }
+        .shop-empty b { display:block; color:var(--ink); }
+        .product-price-status b { color:var(--ink); font-weight:800; }
+        .product-card:has(.status.sold) { background:#f6f8f9; }
+        .product-card:has(.status.sold) .product-code { color:#8aa0ac; background:#eef2f4; border-color:#e1e8ec; }
+        .customer-orders-card .customer-orders-top b { font-size:16px !important; font-weight:750; }
+        .customer-orders-chip { font-weight:700; }
+        .shop-view .card { box-shadow:var(--shadow-sm); }
+        .shop-view .shop-search-card { box-shadow:var(--shadow-md); }
+        .shop-view .grid-products { grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); }
+        .shop-view .product-card { max-width:none; }
+        @media (min-width:721px) { .shop-view .grid-products { grid-template-columns:repeat(auto-fill, minmax(190px, 260px)); justify-content:start; } }
+
+        /* Popup cảm ơn sau khi báo đã thanh toán */
+        .thanks-modal { position:relative; overflow:hidden; max-width:400px; padding:28px 22px 22px; text-align:center; border-radius:26px; background:linear-gradient(180deg,#f0fbfd 0,#fff 120px); }
+        .thanks-check { width:76px; height:76px; margin:0 auto 12px; border-radius:50%; background:#dcfce7; display:grid; place-items:center; box-shadow:0 0 0 8px rgba(22,163,74,.10); animation:thanks-pop .5s var(--ease) both; }
+        .thanks-check svg { width:48px; height:48px; fill:none; stroke:#16a34a; stroke-width:3.5; stroke-linecap:round; stroke-linejoin:round; }
+        .thanks-check-circle { stroke-dasharray:151; stroke-dashoffset:151; stroke-width:2.5; animation:thanks-draw .6s .1s ease forwards; }
+        .thanks-check-mark { stroke-dasharray:40; stroke-dashoffset:40; animation:thanks-draw .4s .55s ease forwards; }
+        .thanks-title { margin:4px 0 4px; font-size:22px; font-weight:800; letter-spacing:-.3px; color:var(--ink); }
+        .thanks-sub { margin:0 0 14px; color:var(--muted); font-size:14px; }
+        .thanks-order { display:flex; justify-content:center; gap:10px; margin:0 0 14px; }
+        .thanks-order > div { flex:1; background:var(--brand-50); border:1px solid var(--brand-100); border-radius:14px; padding:9px 8px; }
+        .thanks-order span { display:block; font-size:11px; color:var(--muted); font-weight:600; text-transform:uppercase; letter-spacing:.6px; }
+        .thanks-order b { font-size:18px; color:var(--brand-600); font-variant-numeric:tabular-nums; }
+        .thanks-steps { list-style:none; margin:0 0 12px; padding:12px 14px; text-align:left; background:#fff; border:1px solid var(--line); border-radius:16px; display:grid; gap:10px; }
+        .thanks-steps li { display:flex; align-items:center; gap:10px; font-size:14px; font-weight:600; color:#8aa0ac; }
+        .thanks-steps li span { flex:0 0 24px; height:24px; border-radius:50%; display:grid; place-items:center; font-size:12px; font-weight:800; background:#eef3f5; color:#8aa0ac; }
+        .thanks-steps li.done { color:#15803d; }
+        .thanks-steps li.done span { background:#16a34a; color:#fff; }
+        .thanks-steps li.now { color:var(--ink); }
+        .thanks-steps li.now span { background:var(--brand); color:#fff; animation:thanks-pulse 1.6s ease-in-out infinite; }
+        .thanks-note { margin:0 0 14px; font-size:12.5px; color:var(--muted); line-height:1.5; }
+        .thanks-btn { width:100%; min-height:48px; font-size:15px; border-radius:14px; }
+        .thanks-confetti { position:absolute; inset:0 0 auto 0; height:120px; pointer-events:none; overflow:hidden; }
+        .thanks-confetti i { position:absolute; top:-12px; left:calc(var(--i) * 7.2% + 2%); width:7px; height:12px; border-radius:2px; background:hsl(calc(var(--i) * 47), 80%, 60%); opacity:0; animation:thanks-fall 1.6s calc(var(--i) * 70ms) ease-out forwards; }
+        @keyframes thanks-pop { 0% { transform:scale(.4); opacity:0; } 70% { transform:scale(1.08); } 100% { transform:scale(1); opacity:1; } }
+        @keyframes thanks-draw { to { stroke-dashoffset:0; } }
+        @keyframes thanks-pulse { 0%,100% { box-shadow:0 0 0 0 rgba(14,116,144,.45); } 50% { box-shadow:0 0 0 7px rgba(14,116,144,0); } }
+        @keyframes thanks-fall { 0% { transform:translateY(0) rotate(0); opacity:1; } 100% { transform:translateY(120px) rotate(300deg); opacity:0; } }
+
+        .product-label { display:none; }
+        .grid-products { grid-template-columns:repeat(auto-fill, minmax(150px, 1fr)); gap:12px; }
+        .product-card { min-height:0; padding:14px 12px 12px; gap:10px; }
+        .product-main { gap:6px; }
+        .product-code { font-size:30px; min-width:0; width:100%; margin:0; padding:8px 10px; border-radius:14px; }
+        .product-price-status { justify-content:space-between; gap:6px; }
+        .product-price-status b { font-size:14px; }
+        .product-buy-btn { margin-top:0; min-height:40px; font-size:14px; border-radius:12px; }
+        .buyer-summary { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin:2px 0 0; color:var(--brand-600); font-weight:500; }
+        .info-value-wrap { display:flex; align-items:center; justify-content:flex-end; gap:8px; min-width:0; flex-wrap:wrap; }
+        .copy-btn { border:1px solid var(--brand-100); background:var(--brand-50); color:var(--brand-600); border-radius:999px; padding:4px 10px; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap; transition:background .18s, color .18s; }
+        .copy-btn:hover { background:var(--brand-100); }
+        .copy-btn.copied { background:#dcfce7; color:#15803d; border-color:#bbf7d0; }
+        @media (max-width:720px) { .grid-products { grid-template-columns:repeat(2, minmax(0,1fr)); gap:10px; } .product-code { font-size:26px; } }
+        .input.input-invalid { border-color:#e11d48; background:#fff5f6; box-shadow:0 0 0 4px rgba(225,29,72,.14); animation:shake .4s; }
+        .flash-attention { animation:flash-ring 1.8s ease-out; }
+        @keyframes shake { 0%,100% { transform:translateX(0); } 25% { transform:translateX(-5px); } 75% { transform:translateX(5px); } }
+        @keyframes flash-ring { 0% { box-shadow:0 0 0 0 rgba(225,29,72,.45); } 40% { box-shadow:0 0 0 8px rgba(225,29,72,.18); } 100% { box-shadow:var(--shadow-sm); } }
+        .field-error { color:#e11d48; font-weight:500; }
+
+        /* Product grid */
+        .grid-products { grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:16px; }
+        .product-card { border-radius:20px; border:1px solid var(--line); background:#fff; box-shadow:var(--shadow-sm); padding:16px 14px 14px; transition:transform .25s var(--ease), box-shadow .25s var(--ease), border-color .25s; }
+        .product-card::before { height:4px; background:linear-gradient(90deg,#22bed6,#0e7490); }
+        .product-card:hover { transform:translateY(-4px); box-shadow:var(--shadow-md); border-color:var(--brand-100); }
+        .product-label { color:var(--muted); font-weight:500; text-transform:uppercase; letter-spacing:.8px; font-size:10.5px; }
+        .product-code { font-size:34px; font-weight:800; letter-spacing:-.5px; border-radius:18px; color:var(--brand-600); background:linear-gradient(180deg,var(--brand-50),#d8f3f8); border:1px solid var(--brand-100); box-shadow:none; }
+        .product-buy-btn { border-radius:14px; min-height:46px; font-size:15px; margin-top:12px; }
+
+        /* Status chips */
+        .status { padding:5px 10px; font-size:11.5px; font-weight:700; letter-spacing:.2px; }
+        .status.available { background:#dcfce7; color:#15803d; }
+        .status.reserved { background:#fef3c7; color:#92400e; }
+        .status.waiting { background:#e0e7ff; color:#4338ca; }
+        .status.sold { background:#eceff3; color:#5b6776; }
+        .status.danger { background:#ffe4e6; color:#be123c; }
+
+        /* Filters / tabs */
+        .filter-bar, .packing-toolbar, .admin-tabs { background:#fff; border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow-sm); }
+        .filter-pill, .admin-tab { color:var(--muted); font-weight:700; border-radius:12px; transition:background .18s, color .18s; }
+        .filter-pill:hover, .admin-tab:hover { background:var(--brand-50); color:var(--brand-600); }
+        .filter-pill.active, .admin-tab.active { background:linear-gradient(135deg,#0b5568,#0e7490); color:#fff; box-shadow:0 8px 18px rgba(14,116,144,.28); }
+
+        /* Payment */
+        .qr-wrap { background:#fff; border:1px solid var(--line); border-radius:var(--radius-lg); box-shadow:var(--shadow-md); }
+        .qr-timer { font-weight:800; color:var(--brand-600); font-variant-numeric:tabular-nums; }
+        .qr-note { color:var(--muted); font-weight:500; }
+        .shipping-note { color:var(--brand-600); font-weight:700; }
+        .info-line { border-bottom:1px dashed var(--line); }
+        .info-line span { color:var(--muted); }
+        .info-value { font-weight:700; }
+        .info-line.highlight { background:var(--brand-50); border:1px solid var(--brand-100); border-radius:14px; }
+        .payment-alert-header { border:2px solid #fb7185; background:#fff5f6; border-radius:var(--radius-lg); }
+        .payment-alert-header .payment-header-warning, .payment-header-warning { color:#be123c; font-weight:800; }
+        .payment-top-actions { background:#fff; border:1px solid var(--line); box-shadow:var(--shadow-md); }
+        .continue-payment-box { background:#fffbeb; border:1px solid #fde68a; border-radius:16px; }
+
+        /* Customer orders */
+        .customer-orders-card { background:#fff; border-color:var(--line); }
+        .customer-orders-chip.waiting { background:#e0e7ff; color:#4338ca; }
+        .customer-orders-chip.done { background:#dcfce7; color:#15803d; }
+        .customer-order-section { border-radius:16px; }
+        .customer-order-item { border-radius:14px; border:1px solid var(--line); box-shadow:var(--shadow-sm); }
+        .customer-order-id { font-weight:800; }
+
+        /* Admin */
+        .admin-stat { border:1px solid var(--line); border-radius:14px; background:#fff; box-shadow:var(--shadow-sm); }
+        .admin-stat-value { font-weight:800; font-variant-numeric:tabular-nums; }
+        .admin-pending-summary { background:linear-gradient(135deg,#ecfbfd,#fff); border:1px solid var(--brand-100); border-radius:18px; }
+        .admin-pending-count { background:linear-gradient(135deg,#0b5568,#0e7490); border-radius:16px; }
+        .admin-confirm-card { border:1px solid var(--line); border-radius:16px; box-shadow:var(--shadow-sm); }
+        .packing-delete-x { background:#ffe4e6; color:#be123c; transition:background .18s; }
+        .packing-delete-x:hover { background:#fecdd3; }
+
+        /* Toast / Modal */
+        .toast { border:1px solid var(--line); border-top:4px solid var(--brand); border-radius:14px; box-shadow:var(--shadow-md); font-weight:600; animation:toast-in .3s var(--ease); }
+        @media (min-width:721px) { .toast { left:50%; right:auto; transform:translateX(-50%); width:max-content; max-width:min(560px, 92vw); } }
+        .modal-backdrop { background:rgba(8,31,42,.5); backdrop-filter:blur(4px); animation:fade-in .2s ease; }
+        .modal { border-radius:20px; padding:20px; box-shadow:0 24px 70px rgba(8,31,42,.35); animation:pop-in .28s var(--ease); }
+        .modal-title-primary { background:linear-gradient(135deg,#0b5568,#0e7490); color:#fff; border-radius:14px; }
+        .empty-state { background:#fff; border:1.5px dashed #cfe1e7; border-radius:16px; color:var(--muted); }
+        @keyframes toast-in { from { opacity:0; margin-top:-8px; } to { opacity:1; margin-top:0; } }
+        @keyframes fade-in { from { opacity:0; } to { opacity:1; } }
+        @keyframes pop-in { from { opacity:0; transform:translateY(10px) scale(.97); } to { opacity:1; transform:none; } }
+        @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation:none !important; transition:none !important; } }
+        @media (max-width:720px) {
+          .app { padding:10px 10px 32px; }
+          .header { padding:16px; border-radius:18px; }
+          .card { padding:14px; border-radius:18px; }
+          .grid-products { gap:10px; }
+          .product-code { font-size:28px; }
+          .toast { left:10px; right:10px; }
+        }
       `}</style>
 
       {toast && <div className="toast">{toast}</div>}
@@ -1653,12 +2113,26 @@ async function confirmDeleteAdminProducts() {
 
       {transferNoticeOrder && (
         <div className="modal-backdrop">
-          <div className="modal">
-            <h2 className="modal-title-primary">Cảm ơn bạn đã ủng hộ</h2>
-            <p className="muted">Mình đã nhận thông báo cho đơn <b>{transferNoticeOrder.productCode}</b>. Vui lòng chờ mình kiểm tra và xác nhận</p>
-            <div className="modal-home-row">
-              <button className="btn secondary modal-home-btn" onClick={() => { clearSavedPaymentOrderId(); setSelectedOrderId(""); setTransferNoticeOrder(null); goTo("/"); }}>Trang chủ</button>
+          <div className="modal thanks-modal" role="dialog" aria-modal="true" aria-labelledby="thanks-title">
+            <div className="thanks-confetti" aria-hidden="true">
+              {Array.from({ length: 14 }).map((_, i) => <i key={i} style={{ "--i": i }} />)}
             </div>
+            <div className="thanks-check" aria-hidden="true">
+              <svg viewBox="0 0 52 52"><circle className="thanks-check-circle" cx="26" cy="26" r="24" /><path className="thanks-check-mark" d="M15 27l8 8 15-17" /></svg>
+            </div>
+            <h2 id="thanks-title" className="thanks-title">Cảm ơn bạn đã ủng hộ!</h2>
+            <p className="thanks-sub">Mình đã nhận được thông báo thanh toán của bạn.</p>
+            <div className="thanks-order">
+              <div><span>Mã sản phẩm</span><b>{transferNoticeOrder.productCode}</b></div>
+              {Number(transferNoticeOrder.amount) > 0 && <div><span>Số tiền</span><b>{money(transferNoticeOrder.amount)}</b></div>}
+            </div>
+            <ol className="thanks-steps">
+              <li className="done"><span>✓</span>Đã báo chuyển khoản</li>
+              <li className="now"><span>2</span>Shop kiểm tra &amp; xác nhận</li>
+              <li><span>3</span>Đóng gói &amp; gửi hàng</li>
+            </ol>
+            <p className="thanks-note">Bạn có thể xem trạng thái đơn ở mục “Đơn của bạn” ngoài trang chủ.</p>
+            <button className="btn thanks-btn" onClick={() => { clearSavedPaymentOrderId(); setSelectedOrderId(""); setTransferNoticeOrder(null); goTo("/"); }}>Về trang chủ</button>
           </div>
         </div>
       )}
@@ -1687,7 +2161,8 @@ async function confirmDeleteAdminProducts() {
           </div>
         )}
 
-        <header className={`header ${mode === "payment" ? "payment-alert-header" : ""}`}>
+        <header className={`header ${mode === "payment" ? "payment-alert-header" : ""} ${mode === "shop" || mode === "admin" ? "header-photo" : ""}`}>
+          {(mode === "shop" || mode === "admin") && <HeaderSlideshow />}
           <div className="between">
             <div className="title">
               {mode !== "payment" && <div className="logo">ĐL</div>}
@@ -1696,8 +2171,8 @@ async function confirmDeleteAdminProducts() {
                   <h1 className="payment-header-warning">CK XONG TÍCH CHỌN ĐÃ THANH TOÁN VÀ GỬI BILL QUA IG</h1>
                 ) : (
                   <>
-                    <h1>Đinh Linh pass đồ</h1>
-                    <p className="muted">Chốt đơn theo ID sản phẩm · QR MB tự động · Admin đóng hàng</p>
+                    {mode === "shop" || mode === "admin" ? <h1 className="shop-title">Đinh Linh<br />pass đồ</h1> : <h1>Đinh Linh pass đồ</h1>}
+                    {mode !== "shop" && mode !== "admin" && <p className="muted">Chốt đơn theo ID sản phẩm · QR MB tự động · Admin đóng hàng</p>}
                   </>
                 )}
               </div>
@@ -1752,6 +2227,7 @@ async function confirmDeleteAdminProducts() {
             setSelectedOrderId={setSelectedOrderId}
             now={now}
             handleConfirmTransferred={handleConfirmTransferred}
+            handleDownloadQr={handleDownloadQr}
             handleCancelOrder={handleCancelOrder}
             onGoHome={() => goTo("/")}
           />
@@ -1764,6 +2240,7 @@ async function confirmDeleteAdminProducts() {
             setPin={setPin}
             loginAdmin={loginAdmin}
             products={products}
+            holdOrders={holdOrders}
             activeOrders={adminActiveOrders}
             closedOrders={closedOrders}
             showAdminClosedOrders={showAdminClosedOrders}
@@ -1814,16 +2291,55 @@ function SearchIcon() {
 
 
 
+// Ảnh nền header: tự chuyển ảnh mỗi 5 giây (đặt ảnh trong public/header/)
+const HEADER_SLIDES = [
+  { src: "/header/cat-1.webp", position: "70% 47%" },
+  { src: "/header/cat-2.webp", position: "50% 52%" },
+  { src: "/header/cat-3.webp", position: "50% 54%" },
+];
+const HEADER_SLIDE_INTERVAL_MS = 5000;
+
+function HeaderSlideshow() {
+  const [index, setIndex] = useState(0);
+
+  useEffect(() => {
+    HEADER_SLIDES.forEach((slide) => {
+      const img = new Image();
+      img.src = slide.src;
+    });
+    const timer = window.setInterval(() => setIndex((value) => (value + 1) % HEADER_SLIDES.length), HEADER_SLIDE_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  return (
+    <div className="header-slides" aria-hidden="true">
+      {HEADER_SLIDES.map((slide, i) => (
+        <div
+          key={slide.src}
+          className={i === index ? "header-slide active" : "header-slide"}
+          style={{ backgroundImage: `url(${slide.src})`, backgroundPosition: slide.position }}
+        />
+      ))}
+      <div className="header-slides-shade" />
+    </div>
+  );
+}
+
 function ProductCardItem({ product, displayStatus, canBuy, isBuyingThis, isBuyingOther, isBuying, onBuy }) {
   return (
-    <article className="card product-card">
+    <article className={`card product-card shop-card sc-${displayStatus}`}>
+      <div className="sc-head">
+        <span className="sc-label">ID</span>
+        <span className={statusClass(displayStatus)}>{statusLabel(displayStatus)}</span>
+      </div>
       <div className="product-main">
-        <p className="product-label">ID sản phẩm</p>
         <div className="product-code">{product.idCode}</div>
-        <div className="product-price-status">
-          <b>{money(product.price)}</b>
-          <span className={statusClass(displayStatus)}>{statusLabel(displayStatus)}</span>
-        </div>
+        <div className="sc-price">{money(product.price)}</div>
+        {product.reservedByIg && ["reserved", "customer_payment", "pending_payment", "waiting_confirm"].includes(displayStatus) && (
+          <p className="product-holder">
+            👤 <b>{product.reservedByIg}</b> {displayStatus === "waiting_confirm" ? "đã chuyển khoản, chờ shop xác nhận" : "đang thanh toán"}
+          </p>
+        )}
       </div>
       <button
         className="btn product-buy-btn"
@@ -1831,17 +2347,52 @@ function ProductCardItem({ product, displayStatus, canBuy, isBuyingThis, isBuyin
         style={{ opacity: canBuy && !isBuyingOther ? 1 : .55, cursor: canBuy && !isBuying ? "pointer" : "not-allowed" }}
         onClick={onBuy}
       >
-        {isBuyingThis ? "Đang giữ..." : canBuy ? "Mua" : statusLabel(displayStatus)}
+        {isBuyingThis ? "Đang giữ..." : canBuy ? "Mua ngay" : displayStatus === "sold" ? "Đã bán" : displayStatus === "waiting_confirm" ? "Đang chờ shop xác nhận" : "Đang có người giữ"}
       </button>
     </article>
   );
 }
 
-function InfoLine({ label, value, highlight = false }) {
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    try {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.appendChild(area);
+      area.select();
+      const ok = document.execCommand("copy");
+      document.body.removeChild(area);
+      return ok;
+    } catch {
+      return false;
+    }
+  }
+}
+
+function InfoLine({ label, value, highlight = false, copyValue }) {
+  const [copied, setCopied] = useState(false);
+  async function handleCopy() {
+    if (await copyText(String(copyValue))) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  }
   return (
     <div className={highlight ? "info-line highlight" : "info-line"}>
       <span>{label}</span>
-      <b className="info-value">{value}</b>
+      <div className="info-value-wrap">
+        <b className="info-value">{value}</b>
+        {copyValue !== undefined && (
+          <button type="button" className={copied ? "copy-btn copied" : "copy-btn"} onClick={handleCopy} aria-label={`Sao chép ${label}`}>
+            {copied ? "Đã chép ✓" : "Sao chép"}
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -1999,33 +2550,86 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
 
   const pagedProducts = sortedProducts;
 
+  const [shopTab, setShopTab] = useState("info");
+  useEffect(() => {
+    const showInfo = () => setShopTab("info");
+    window.addEventListener("shop:show-info", showInfo);
+    return () => window.removeEventListener("shop:show-info", showInfo);
+  }, []);
+
+  function goToBuyerForm() {
+    setShopTab("info");
+    setShowBuyerForm(true);
+    window.setTimeout(() => {
+      const section = document.getElementById("buyer-info-section");
+      section?.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (section) {
+        section.classList.remove("flash-attention");
+        void section.offsetWidth;
+        section.classList.add("flash-attention");
+        window.setTimeout(() => section.classList.remove("flash-attention"), 1800);
+      }
+      const firstEmpty = ["buyer-ig", "buyer-name", "buyer-phone", "buyer-address"].map((id) => document.getElementById(id)).find((el) => el && !el.value.trim());
+      window.setTimeout(() => (firstEmpty || document.getElementById("buyer-ig"))?.focus({ preventScroll: true }), 450);
+    }, 60);
+  }
+
+  function goToSearch() {
+    const input = document.getElementById("shop-search-input");
+    const card = input?.closest(".shop-search-card");
+    (card || input)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    window.setTimeout(() => input?.focus({ preventScroll: true }), 400);
+  }
+
+  const buyerSummary = [buyerIg, buyerFullName, buyerPhone, buyerAddress, buyerWard, buyerDistrict, buyerProvince].every((v) => String(v || "").trim())
+    ? `${buyerFullName.trim()} · ${buyerPhone.trim()} · ${[buyerWard, buyerDistrict, buyerProvince].map((v) => v.trim()).filter(Boolean).join(", ")}`
+    : "";
+
   return (
-    <div className="payment-view" style={{ display: "grid", gap: 14 }}>
-      <section className="card">
+    <div className="payment-view shop-view" style={{ display: "grid", gap: 14 }}>
+      <div className="shop-tabs" role="tablist" aria-label="Thông tin và đơn hàng" style={{ order: 2 }}>
+        <button type="button" role="tab" aria-selected={shopTab === "info"} className={shopTab === "info" ? "shop-tab active" : "shop-tab"} onClick={() => setShopTab("info")}>
+          <span>👤 Thông tin khách</span>
+          <small>{buyerSummary ? "Đã nhập ✓" : "Chưa nhập"}</small>
+        </button>
+        <button type="button" role="tab" aria-selected={shopTab === "orders"} className={shopTab === "orders" ? "shop-tab active" : "shop-tab"} onClick={() => setShopTab("orders")}>
+          <span>📦 Đơn của bạn</span>
+          <small>{hasBuyerPhone ? `Chờ xác nhận ${waitingConfirmOrders.length} · Đã chốt ${closedOrders.length}` : "Nhập SĐT để xem"}</small>
+        </button>
+      </div>
+
+      {shopTab === "info" && <section className="card shop-tab-panel" id="buyer-info-section" style={{ scrollMarginTop: 12, order: 3 }}>
         <button className="between" style={{ width: "100%", border: 0, background: "transparent", padding: 0, textAlign: "left" }} onClick={() => setShowBuyerForm((value) => !value)}>
-          <div><h2 style={{ marginBottom: 3 }}>Thông tin khách</h2><p className="muted">Vui lòng nhập đầy đủ thông tin nhận hàng. Tất cả các trường địa chỉ đều bắt buộc.</p></div>
-          <span className="status available">{showBuyerForm ? "Ẩn" : "Nhập"}</span>
+          <div style={{ minWidth: 0 }}>
+            <h2 style={{ marginBottom: 3 }}>Thông tin khách</h2>
+            {!showBuyerForm && buyerSummary ? (
+              <p className="muted buyer-summary">{buyerSummary}</p>
+            ) : (
+              <p className="muted">Vui lòng nhập đầy đủ thông tin nhận hàng. Tất cả các trường địa chỉ đều bắt buộc.</p>
+            )}
+          </div>
+          <span className="status available">{showBuyerForm ? "Ẩn" : buyerSummary ? "Sửa" : "Nhập"}</span>
         </button>
         {showBuyerForm && (
           <div className="form-grid customer-form-grid" style={{ marginTop: 12 }}>
-            <div><input className="input" value={buyerIg} onChange={(event) => setBuyerIg(event.target.value)} placeholder="Tên IG *" required /></div>
-            <div><input className="input" value={buyerFullName} onChange={(event) => setBuyerFullName(event.target.value)} placeholder="Họ tên *" required /></div>
-            <div><input className="input" value={buyerPhone} onChange={(event) => setBuyerPhone(event.target.value)} placeholder="SĐT *" inputMode="tel" required />{phoneError && <p className="field-error">{phoneError}</p>}</div>
-            <div><input className="input" value={buyerAddress} onChange={(event) => setBuyerAddress(event.target.value)} placeholder="Địa chỉ chi tiết *" required /></div>
+            <div><input id="buyer-ig" className="input" value={buyerIg} onChange={(event) => setBuyerIg(event.target.value)} placeholder="Tên IG *" required /></div>
+            <div><input id="buyer-name" className="input" value={buyerFullName} onChange={(event) => setBuyerFullName(event.target.value)} placeholder="Họ tên *" required /></div>
+            <div><input id="buyer-phone" className="input" value={buyerPhone} onChange={(event) => setBuyerPhone(event.target.value)} placeholder="SĐT *" inputMode="tel" required />{phoneError && <p className="field-error">{phoneError}</p>}</div>
+            <div><input id="buyer-address" className="input" value={buyerAddress} onChange={(event) => setBuyerAddress(event.target.value)} placeholder="Địa chỉ chi tiết *" required /></div>
             <div>
-              <select className="input" value={selectedProvinceCode} onChange={handleProvinceChange} required disabled={addressOptionsLoading && !addressOptions.provinces.length}>
+              <select id="buyer-province" className="input" value={selectedProvinceCode} onChange={handleProvinceChange} required disabled={addressOptionsLoading && !addressOptions.provinces.length}>
                 <option value="">Chọn Tỉnh/Thành phố *</option>
                 {addressOptions.provinces.map((province) => <option key={province.code} value={province.code}>{province.name}</option>)}
               </select>
             </div>
             <div>
-              <select className="input" value={selectedDistrictCode} onChange={handleDistrictChange} required disabled={!selectedProvinceCode || addressOptionsLoading}>
+              <select id="buyer-district" className="input" value={selectedDistrictCode} onChange={handleDistrictChange} required disabled={!selectedProvinceCode || addressOptionsLoading}>
                 <option value="">Chọn Quận/Huyện *</option>
                 {addressOptions.districts.map((district) => <option key={district.code} value={district.code}>{district.name}</option>)}
               </select>
             </div>
             <div>
-              <select className="input" value={selectedWardCode} onChange={handleWardChange} required disabled={!selectedDistrictCode || addressOptionsLoading}>
+              <select id="buyer-ward" className="input" value={selectedWardCode} onChange={handleWardChange} required disabled={!selectedDistrictCode || addressOptionsLoading}>
                 <option value="">Chọn Phường/Xã *</option>
                 {addressOptions.wards.map((ward) => <option key={ward.code} value={ward.code}>{ward.name}</option>)}
               </select>
@@ -2034,10 +2638,10 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
             </div>
           </div>
         )}
-      </section>
+      </section>}
 
       {continuePaymentOrder && (
-        <section className="continue-payment-box">
+        <section className="continue-payment-box" style={{ order: 0 }}>
           <div className="between" style={{ alignItems: "center" }}>
             <div><b>Bạn có đơn đang chờ thanh toán</b><p className="muted">ID: {continuePaymentOrder.productCode} · Tổng: {money(continuePaymentOrder.amount)}</p></div>
             <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
@@ -2048,8 +2652,8 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
         </section>
       )}
 
-      <section className="card customer-orders-card">
-        <button className="between customer-orders-top" onClick={() => setShowClosedOrders((value) => !value)}>
+      {shopTab === "orders" && <section className="card customer-orders-card shop-tab-panel" style={{ order: 3 }}>
+        <div className="between customer-orders-top">
           <div style={{ minWidth: 0 }}>
             <b style={{ fontSize: 18 }}>Đơn của bạn</b>
             <p className="muted" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
@@ -2062,9 +2666,8 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
               </div>
             )}
           </div>
-          <span className="status available">{showClosedOrders ? "Ẩn chi tiết" : "Xem chi tiết"}</span>
-        </button>
-        {showClosedOrders && (
+        </div>
+        {(
           <div style={{ marginTop: 10 }}>
             {!hasBuyerPhone ? (
               <p className="muted">Nhập đúng SĐT để xem đơn của bạn.</p>
@@ -2109,10 +2712,16 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
             )}
           </div>
         )}
-      </section>
+      </section>}
 
-      <section className="card">
-        <div className="row" style={{ marginBottom: 10 }}><div className="search-box"><SearchIcon /><input className="input search-input" value={search} onChange={(event) => setSearch(event.target.value.replace(/\D/g, ""))} placeholder="Tìm chính xác ID sản phẩm, ví dụ 1..." inputMode="numeric" /></div>{search && <button className="btn secondary small" onClick={() => setSearch("")}>Xóa</button>}</div>
+      <section className="card shop-search-card" style={{ order: 1 }}>
+        <div className="section-head" style={{ marginBottom: 10 }}>
+          <div>
+            <h2 className="section-title">Tìm sản phẩm</h2>
+            <p className="section-subtitle">Nhập chính xác số ID ghi trên sản phẩm</p>
+          </div>
+        </div>
+        <div className="row" style={{ marginBottom: 12 }}><div className="search-box"><SearchIcon /><input id="shop-search-input" className="input search-input" value={search} onChange={(event) => setSearch(event.target.value.replace(/\D/g, ""))} placeholder="Tìm chính xác ID sản phẩm, ví dụ 1..." inputMode="numeric" /></div>{search && <button className="btn secondary small" onClick={() => setSearch("")}>Xóa</button>}</div>
         <div className="grid-products">
           {pagedProducts.map((product) => {
             const displayStatus = getDisplayProductStatus(product);
@@ -2134,14 +2743,34 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
           })}
         </div>
         {productLoading && <p className="muted">Đang tải sản phẩm...</p>}
-        {!productLoading && sortedProducts.length === 0 && <p className="muted">Không tìm thấy sản phẩm phù hợp.</p>}
+        {!productLoading && sortedProducts.length === 0 && (search ? (
+          <div className="empty-state shop-empty">
+            <div className="shop-empty-icon" aria-hidden="true">🔍</div>
+            <b>Không thấy sản phẩm ID {search}</b>
+            <p className="muted">Kiểm tra lại số ID hoặc nhắn shop để được hỗ trợ nhé.</p>
+          </div>
+        ) : (
+          <ol className="shop-steps">
+            <li className="clickable">
+              <button type="button" className="shop-step-btn" onClick={goToBuyerForm}>
+                <span>1</span><div><b>Nhập thông tin nhận hàng</b><p>Điền tên, SĐT và địa chỉ nhận hàng.</p></div><i aria-hidden="true">›</i>
+              </button>
+            </li>
+            <li className="clickable">
+              <button type="button" className="shop-step-btn" onClick={goToSearch}>
+                <span>2</span><div><b>Tìm ID &amp; bấm Mua</b><p>Sản phẩm được giữ cho bạn trong thời gian thanh toán.</p></div><i aria-hidden="true">›</i>
+              </button>
+            </li>
+            <li><span>3</span><div><b>Quét QR chuyển khoản</b><p>Chuyển xong bấm “Đã thanh toán” và gửi bill qua IG.</p></div></li>
+          </ol>
+        ))}
         {!search && (productPage > 1 || productHasNextPage) && <div className="pagination"><button className="btn secondary small" disabled={productPage === 1 || productLoading} onClick={onProductPrevPage} aria-label="Trang trước">&lt;</button><button className="btn small active-page">Trang {productPage}</button><button className="btn secondary small" disabled={!productHasNextPage || productLoading} onClick={onProductNextPage} aria-label="Trang sau">&gt;</button></div>}
       </section>
     </div>
   );
 }
 
-function PaymentView({ activeOrders, selectedOrder, selectedOrderId, setSelectedOrderId, now, handleConfirmTransferred, handleCancelOrder, onGoHome }) {
+function PaymentView({ activeOrders, selectedOrder, selectedOrderId, setSelectedOrderId, now, handleConfirmTransferred, handleDownloadQr, handleCancelOrder, onGoHome }) {
   const [expiredNoticeOrder, setExpiredNoticeOrder] = useState(null);
   const [cancelNoticeOrder, setCancelNoticeOrder] = useState(null);
 
@@ -2168,7 +2797,7 @@ function PaymentView({ activeOrders, selectedOrder, selectedOrderId, setSelected
   return (
     <div style={{ display: "grid", gap: 14 }}>
       {expiredNoticeOrder && <div className="modal-backdrop"><div className="modal"><h2>Đã hết thời gian chuyển tiền</h2><p className="muted">Đơn <b>{expiredNoticeOrder.productCode}</b> đã quá thời gian thanh toán. Sản phẩm sẽ được mở lại nếu bạn chưa chuyển tiền.</p><p className="muted">Nếu bạn vừa chuyển khoản xong, hãy bấm “Tôi đã chuyển rồi” để gửi thông báo cho shop.</p><div className="row" style={{ justifyContent: "center", marginTop: 14, flexWrap: "wrap" }}><button className="btn secondary modal-home-btn" onClick={closeExpiredNotice}>Trang chủ</button><button className="btn payment-confirm-btn" disabled={isBeyondGrace} style={{ opacity: isBeyondGrace ? .55 : 1, cursor: isBeyondGrace ? "not-allowed" : "pointer" }} onClick={confirmTransferredAfterExpired}>Tôi đã chuyển rồi</button></div></div></div>}
-      {cancelNoticeOrder && <div className="modal-backdrop"><div className="modal"><h2>Xác nhận hủy đơn</h2><p>Bạn chắc chắn muốn hủy đơn <b>{cancelNoticeOrder.productCode}</b>?</p><p className="muted">Sau khi hủy, sản phẩm sẽ được mở lại để bạn hoặc khách khác có thể mua.</p><div className="row" style={{ justifyContent: "flex-end", marginTop: 14 }}><button className="btn secondary" onClick={() => setCancelNoticeOrder(null)}>Không hủy</button><button className="btn payment-cancel-btn" onClick={confirmCancelPayment}>Hủy đơn</button></div></div></div>}
+      {cancelNoticeOrder && <div className="modal-backdrop"><div className="modal cancel-modal" role="dialog" aria-modal="true" aria-labelledby="cancel-title"><div className="cancel-icon" aria-hidden="true">!</div><h2 id="cancel-title" className="cancel-title">Hủy đơn này?</h2><p className="cancel-sub">Bạn đang hủy đơn của sản phẩm</p><div className="cancel-order"><div><span>ID sản phẩm</span><b>{cancelNoticeOrder.productCode}</b></div>{cancelNoticeOrder.amount ? <div><span>Số tiền</span><b>{money(cancelNoticeOrder.amount)}</b></div> : null}</div><p className="cancel-note">Sau khi hủy, sản phẩm sẽ được mở lại và người khác có thể mua. Nếu bạn đã chuyển khoản, đừng hủy đơn.</p><div className="cancel-actions"><button className="btn cancel-keep-btn" onClick={() => setCancelNoticeOrder(null)}>Giữ đơn</button><button className="btn cancel-confirm-btn" onClick={confirmCancelPayment}>Vẫn hủy đơn</button></div></div></div>}
       {orderToShow ? (
         <>
           <section className="payment-layout">
@@ -2180,14 +2809,17 @@ function PaymentView({ activeOrders, selectedOrder, selectedOrderId, setSelected
                 <InfoLine label="Giá sản phẩm" value={money(orderToShow.productPrice)} />
                 <InfoLine label="Phí ship" value={money(orderToShow.shippingFee)} />
                 {Number(orderToShow.shippingFee || 0) > 0 && <p className="shipping-note">Đơn đầu tiên được cộng thêm 20.000đ phí ship.</p>}
-                <InfoLine label="Tổng cần chuyển" value={money(orderToShow.amount)} highlight />
-                <InfoLine label="Nội dung CK" value={createTransferContent(orderToShow)} />
+                <InfoLine label="Tổng cần chuyển" value={money(orderToShow.amount)} highlight copyValue={Number(orderToShow.amount || 0)} />
+                <InfoLine label={`Số TK (${BANK_CONFIG.id})`} value={BANK_CONFIG.account} copyValue={BANK_CONFIG.account} />
+                <InfoLine label="Chủ TK" value={BANK_CONFIG.owner} />
+                <InfoLine label="Nội dung CK" value={createTransferContent(orderToShow)} copyValue={createTransferContent(orderToShow)} />
               </div>
             </div>
             <div className="qr-wrap">
               <img src={createVietQrUrl(orderToShow)} alt="Mã QR chuyển khoản" />
               <div className="qr-timer">{countdown(secondsLeft)}</div>
               <p className="qr-note">Vui lòng chuyển khoản trong thời gian mã QR có hiệu lực</p>
+              <button type="button" className="btn secondary qr-save-btn" onClick={() => handleDownloadQr?.(orderToShow)}>⬇ Lưu QR về máy</button>
               {Number(orderToShow.shippingFee || 0) > 0 && <p className="shipping-note">Đơn đầu tiên được cộng thêm 20.000đ phí ship.</p>}
             </div>
           </section>
@@ -2245,7 +2877,7 @@ function AdminTabBar({ adminScreen, setAdminScreen, activeCount, unpackedCount }
   );
 }
 
-function AdminProductCard({ product, handleEditProduct, handleSetProductStatus, handleDeleteProduct }) {
+function AdminProductCard({ product, handleEditProduct, handleSetProductStatus, handleDeleteProduct, showHolder = false, holder = null, now = Date.now() }) {
   const displayStatus = getDisplayProductStatus(product);
   return (
     <article className="card product-card admin-product-card">
@@ -2257,6 +2889,32 @@ function AdminProductCard({ product, handleEditProduct, handleSetProductStatus, 
           <span className={statusClass(displayStatus)}>{statusLabel(displayStatus)}</span>
         </div>
       </div>
+      {showHolder && (
+        <div className="holder-box">
+          {holder ? (
+            <>
+              <p className="holder-title">👤 Người đang giữ</p>
+              <p><b>IG:</b> {holder.buyerIg || "-"}</p>
+              {holder.expiredAt ? (() => {
+                const left = Math.max(0, Math.ceil((holder.expiredAt - now) / 1000));
+                const mm = String(Math.floor(left / 60)).padStart(2, "0");
+                const ss = String(left % 60).padStart(2, "0");
+                const endAt = new Date(holder.expiredAt).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" });
+                return (
+                  <>
+                    <p className={left === 0 ? "holder-count expired" : "holder-count"}>
+                      {left === 0 ? "Đã hết thời gian giữ" : <>⏱ Còn <b>{mm}:{ss}</b></>}
+                    </p>
+                    <p className="holder-meta">Hết giữ lúc {endAt}</p>
+                  </>
+                );
+              })() : null}
+            </>
+          ) : (
+            <p className="holder-meta">Chưa tìm thấy đơn đang giữ sản phẩm này.</p>
+          )}
+        </div>
+      )}
       <div className="admin-actions">
         <button className="icon-btn" title="Sửa" aria-label={`Sửa sản phẩm ${product.idCode}`} onClick={() => handleEditProduct(product)}>✎</button>
         {product.status === "sold" ? (
@@ -2275,7 +2933,7 @@ function AdminProductCard({ product, handleEditProduct, handleSetProductStatus, 
   );
 }
 
-function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, activeOrders, closedOrders, showAdminClosedOrders, setShowAdminClosedOrders, productForm, setProductForm, handleAddProduct, handleDeleteProduct, handleEditProduct, cancelEditProduct, handleSetProductStatus, handleConfirmPaid, handleCancelOrder, settings, handleUpdatePaymentMinutes, adminProductSearch, setAdminProductSearch, adminStatusFilter, setAdminStatusFilter, productPage = 1, productHasNextPage = false, productLoading = false, onProductPrevPage, onProductNextPage, adminScreen, setAdminScreen, handleTogglePackedByPhone, requestDeletePackingOrder, requestDeleteAllPackingOrders, requestDeleteAdminProducts, productStats = emptyProductStats(), rebuildProductStats }) {
+function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrders = [], activeOrders, closedOrders, showAdminClosedOrders, setShowAdminClosedOrders, productForm, setProductForm, handleAddProduct, handleDeleteProduct, handleEditProduct, cancelEditProduct, handleSetProductStatus, handleConfirmPaid, handleCancelOrder, settings, handleUpdatePaymentMinutes, adminProductSearch, setAdminProductSearch, adminStatusFilter, setAdminStatusFilter, productPage = 1, productHasNextPage = false, productLoading = false, onProductPrevPage, onProductNextPage, adminScreen, setAdminScreen, handleTogglePackedByPhone, requestDeletePackingOrder, requestDeleteAllPackingOrders, requestDeleteAdminProducts, productStats = emptyProductStats(), rebuildProductStats }) {
   const adminKeyword = normalizeProductId(adminProductSearch);
   const packingOrders = useMemo(() => groupOrdersByPhone(closedOrders), [closedOrders]);
   const unpackedCount = packingOrders.filter((group) => !group.packed).length;
@@ -2289,10 +2947,27 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, activeOrd
         if (adminStatusFilter === "available") return displayStatus === "available";
         if (adminStatusFilter === "reserved") return ["reserved", "customer_payment", "pending_payment", "waiting_confirm"].includes(displayStatus);
         if (adminStatusFilter === "sold") return displayStatus === "sold";
+        if (adminStatusFilter === "pending_pay") return PENDING_PAYMENT_PRODUCT_STATUSES.includes(displayStatus);
         return true;
       })
       .sort((a, b) => getProductIdNumber(a.idCode) - getProductIdNumber(b.idCode));
   }, [products, adminKeyword, adminStatusFilter]);
+  const isPendingPayView = adminStatusFilter === "pending_pay";
+  // Một bộ đếm chung chạy trên trình duyệt, không đụng tới Firebase.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!isPendingPayView) return undefined;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [isPendingPayView]);
+  const holderByProductId = useMemo(() => {
+    const map = new Map();
+    [...holdOrders]
+      .sort((a, b) => Number(a.createdAt || 0) - Number(b.createdAt || 0))
+      .forEach((order) => map.set(order.productId, order));
+    return map;
+  }, [holdOrders]);
 
   const pagedAdminProducts = adminVisibleProducts;
 
@@ -2377,22 +3052,29 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, activeOrd
               <section className="card">
                 <div className="between" style={{ marginBottom: 10 }}>
                   <h2 style={{ margin: 0 }}>Sản phẩm</h2>
-                  <button className="btn danger small" disabled={!adminVisibleProducts.length} style={{ opacity: adminVisibleProducts.length ? 1 : .5, cursor: adminVisibleProducts.length ? "pointer" : "not-allowed" }} onClick={() => requestDeleteAdminProducts?.(adminVisibleProducts)}>Xóa tất cả</button>
+                  {/* Ẩn "Xóa tất cả" khi đang lọc chờ thanh toán để tránh xóa nhầm sản phẩm đang có người giữ */}
+                  {!isPendingPayView && <button className="btn danger small" disabled={!adminVisibleProducts.length} style={{ opacity: adminVisibleProducts.length ? 1 : .5, cursor: adminVisibleProducts.length ? "pointer" : "not-allowed" }} onClick={() => requestDeleteAdminProducts?.(adminVisibleProducts)}>Xóa tất cả</button>}
+                </div>
+                <div className="admin-filter-pills" role="group" aria-label="Lọc sản phẩm">
+                  <button type="button" className={!isPendingPayView ? "filter-pill active" : "filter-pill"} onClick={() => setAdminStatusFilter("all")}>Tìm theo ID</button>
+                  <button type="button" className={isPendingPayView ? "filter-pill active" : "filter-pill"} onClick={() => setAdminStatusFilter("pending_pay")}>
+                    ⏳ Chờ thanh toán{isPendingPayView && !productLoading ? ` (${adminVisibleProducts.length})` : ""}
+                  </button>
                 </div>
                 <div className="admin-product-toolbar">
                   <div className="search-box">
                     <SearchIcon />
-                    <input className="input search-input" value={adminProductSearch} onChange={(event) => setAdminProductSearch(event.target.value.replace(/\D/g, ""))} placeholder="Nhập chính xác ID sản phẩm..." inputMode="numeric" />
+                    <input className="input search-input" value={adminProductSearch} onChange={(event) => setAdminProductSearch(event.target.value.replace(/\D/g, ""))} placeholder={isPendingPayView ? "Lọc theo ID trong danh sách chờ thanh toán..." : "Nhập chính xác ID sản phẩm..."} inputMode="numeric" />
                   </div>
                   {adminProductSearch && <button className="btn secondary small" onClick={() => setAdminProductSearch("")}>Xóa</button>}
                 </div>
                 {productLoading && <p className="muted">Đang tải sản phẩm...</p>}
                 <div className="grid-products">
                   {pagedAdminProducts.map((product) => (
-                    <AdminProductCard key={product.id} product={product} handleEditProduct={handleEditProduct} handleSetProductStatus={handleSetProductStatus} handleDeleteProduct={handleDeleteProduct} />
+                    <AdminProductCard key={product.id} showHolder={isPendingPayView} now={now} holder={isPendingPayView ? holderByProductId.get(product.id) || null : null} product={product} handleEditProduct={handleEditProduct} handleSetProductStatus={handleSetProductStatus} handleDeleteProduct={handleDeleteProduct} />
                   ))}
                 </div>
-                {adminVisibleProducts.length === 0 && <p className="empty-state">Không tìm thấy sản phẩm phù hợp.</p>}
+                {adminVisibleProducts.length === 0 && !productLoading && <p className="empty-state">{isPendingPayView ? (adminKeyword ? `Không có sản phẩm ID ${adminKeyword} đang chờ thanh toán.` : "Hiện không có sản phẩm nào đang chờ thanh toán.") : "Không tìm thấy sản phẩm phù hợp."}</p>}
                 {(productPage > 1 || productHasNextPage || productLoading) && (
                   <div className="pagination">
                     <button className="btn secondary small" disabled={productPage === 1 || productLoading} onClick={onProductPrevPage} aria-label="Trang trước">&lt;</button>
@@ -2478,6 +3160,14 @@ function AdminConfirmOrdersView({ activeOrders, onBack, handleConfirmPaid, handl
   );
 }
 
+// Cột Tỉnh trong Excel: bỏ chữ "Tỉnh", riêng Hồ Chí Minh ghi là "TP Hồ Chí Minh".
+function formatProvinceForExcel(value) {
+  const name = String(value || "").normalize("NFC").replace(/\s+/g, " ").trim();
+  if (!name) return "";
+  if (/^(thành phố|tp\.?)?\s*(hồ chí minh|hcm|tp\.?\s*hcm)$/i.test(name)) return "TP Hồ Chí Minh";
+  return name.replace(/^tỉnh\s+/i, "");
+}
+
 function createShippingExcelRows(groups) {
   return groups.map((group) => {
     const firstOrder = Array.isArray(group.orders)
@@ -2500,9 +3190,7 @@ function createShippingExcelRows(groups) {
       "";
 
     // Tỉnh / Thành phố
-    const province =
-      firstOrder.buyerProvince ||
-      "";
+    const province = formatProvinceForExcel(firstOrder.buyerProvince);
 
     // Giữ đúng 25 cột của file mẫu
     // B: Tên
@@ -2665,15 +3353,15 @@ const visiblePackingOrders = useMemo(() => {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 8 }}>
-        <div className="card" style={{ padding: 9, borderRadius: 14, background: "#f8fafc", borderColor: "#e2e8f0", boxShadow: "0 6px 14px rgba(15,23,42,.035)" }}>
-          <p className="muted" style={{ margin: "0 0 2px", fontWeight: 850, fontSize: 11 }}>Đơn chưa đóng</p>
-          <p style={{ margin: 0, fontSize: 20, fontWeight: 950, color: "#334155", lineHeight: 1.1 }}>{unpackedCount}</p>
+      <div className="pk-progress card">
+        <div className="pk-progress-top">
+          <b>Tiến độ đóng hàng</b>
+          <span><b>{packedCount}</b>/{packingOrders.length} khách</span>
         </div>
-        <div className="card" style={{ padding: 9, borderRadius: 14, background: "#f0fdf4", borderColor: "#bbf7d0", boxShadow: "0 6px 14px rgba(15,23,42,.035)" }}>
-          <p className="muted" style={{ margin: "0 0 2px", fontWeight: 850, fontSize: 11 }}>Đơn đã đóng</p>
-          <p style={{ margin: 0, fontSize: 20, fontWeight: 950, color: "#166534", lineHeight: 1.1 }}>{packedCount}</p>
+        <div className="pk-bar" role="progressbar" aria-valuemin={0} aria-valuemax={packingOrders.length} aria-valuenow={packedCount}>
+          <i style={{ width: packingOrders.length ? `${Math.round((packedCount / packingOrders.length) * 100)}%` : "0%" }} />
         </div>
+        <p className="pk-progress-note">{unpackedCount > 0 ? `Còn ${unpackedCount} khách chưa đóng` : packingOrders.length ? "Đã đóng xong tất cả 🎉" : "Chưa có đơn để đóng"}</p>
       </div>
 
       <section className="card">
@@ -2747,34 +3435,46 @@ const visiblePackingOrders = useMemo(() => {
                 const productCount = group.orders.length;
                 const productCodes = group.orders.map((order) => order.productCode).filter(Boolean).join(", ");
                 return (
-                  <article key={group.phone} className="card" style={{ position: "relative", boxShadow: "none", borderColor: group.packed ? "#bbf7d0" : "#c7d2fe", paddingTop: 42 }}>
-                    <span className={statusClass(group.packed ? "packed" : "unpacked")} style={{ position: "absolute", top: 12, right: 12 }}>
-                      {group.packed ? "Đã đóng hàng" : "Chưa đóng hàng"}
-                    </span>
+                  <article key={group.phone} className={group.packed ? "card pk-card packed" : "card pk-card"}>
+                    <div className="pk-head">
+                      <div className="pk-ig">
+                        <span className="pk-avatar" aria-hidden="true">{(group.buyerIg || "?").trim().charAt(0).toUpperCase()}</span>
+                        <div style={{ minWidth: 0 }}>
+                          <b className="pk-ig-name">{group.buyerIg || "Không có IG"}</b>
+                          <span className="pk-count">{productCount} sản phẩm</span>
+                        </div>
+                      </div>
+                      <span className={statusClass(group.packed ? "packed" : "unpacked")}>{group.packed ? "Đã đóng" : "Chưa đóng"}</span>
+                    </div>
 
-                    <div style={{ minWidth: 0, paddingRight: 8 }}>
-                      <p style={{ margin: "0 0 4px", fontSize: 15, fontWeight: 900 }}>IG: {group.buyerIg || "-"}</p>
-                      <div className="row" style={{ alignItems: "center", gap: 6, margin: "0 0 4px" }}>
-                        <p style={{ margin: 0, fontSize: 17, fontWeight: 400 }}>{group.buyerFullName || "Chưa có họ tên"}</p>
-                        <button className="icon-btn" onClick={() => copyCustomerInfo(group)} title="Copy họ tên, SĐT, địa chỉ" aria-label="Copy thông tin khách" style={{ width: 28, height: 28, borderRadius: 10, flex: "0 0 auto", fontSize: 14 }}>
+                    <div className="pk-ship">
+                      <div className="pk-name-row">
+                        <p className="pk-name">{group.buyerFullName || "Chưa có họ tên"}</p>
+                        <button type="button" className="pk-copy-icon" onClick={() => copyCustomerInfo(group)} title="Sao chép tên, SĐT, địa chỉ" aria-label="Sao chép tên, SĐT, địa chỉ">
                           {copiedPhone === group.phone ? "✓" : "⧉"}
                         </button>
                       </div>
-                      <p style={{ margin: "0 0 4px", fontWeight: 400 }}>{group.phone || "-"}</p>
-                      <p className="muted" style={{ margin: 0, fontWeight: 400 }}>{group.buyerFullAddress || "-"}</p>
+                      {group.phone && group.phone !== "khong-co-sdt" ? <a className="pk-phone" href={`tel:${group.phone}`}>📞 {group.phone}</a> : <p className="pk-phone">-</p>}
+                      <p className="pk-addr">📍 {group.buyerFullAddress || "-"}</p>
                     </div>
 
-                    <div style={{ marginTop: 10 }}>
-                      <p className="muted" style={{ margin: "0 0 4px" }}>ID sản phẩm: <b>{productCodes || "-"}</b></p>
-                      <p className="muted" style={{ margin: "0 0 4px" }}>{productCount} sản phẩm · Tổng tiền: <b>{money(group.totalAmount)}</b></p>
-                      {group.totalShippingFee > 0 && <p className="muted" style={{ margin: 0 }}>Có phí ship: <b>{money(group.totalShippingFee)}</b></p>}
+                    <div className="pk-items-wrap">
+                      <p className="pk-items-title">ID đã mua</p>
+                      <div className="pk-items">
+                        {group.orders.map((order) => (
+                          <span key={order.id} className="pk-chip"><b>{order.productCode}</b><small>{money(order.productPrice ?? order.amount)}</small></span>
+                        ))}
+                      </div>
                     </div>
 
-                    <div className="between" style={{ marginTop: 12, alignItems: "center", justifyContent: "flex-end" }}>
-                      <button className={group.packed ? "btn secondary" : "btn success"} onClick={() => onTogglePacked(group.phone, !group.packed)}>
-                        {group.packed ? "Chuyển chưa đóng" : "Đã đóng hàng"}
-                      </button>
+                    <div className="pk-total">
+                      <span>Tổng thu{group.totalShippingFee > 0 ? ` (gồm ship ${money(group.totalShippingFee)})` : ""}</span>
+                      <b>{money(group.totalAmount)}</b>
                     </div>
+
+                    <button type="button" className={group.packed ? "btn secondary pk-action" : "btn success pk-action"} onClick={() => onTogglePacked(group.phone, !group.packed)}>
+                      {group.packed ? "↩ Chuyển về chưa đóng" : "✓ Đã đóng hàng"}
+                    </button>
                   </article>
                 );
               })}
