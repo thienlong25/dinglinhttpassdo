@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
 import { collection, doc, getDocs, increment, onSnapshot,limit, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
 import * as XLSX from "xlsx";
@@ -2062,6 +2063,224 @@ async function confirmDeleteAdminProducts() {
           .product-code { font-size:28px; }
           .toast { left:10px; right:10px; }
         }
+
+        /* ===== Admin: bố cục mới (thanh thêm sản phẩm ngang, thống kê gọn, chuông nổi) ===== */
+        .admin-mode .admin-stats-row { grid-template-columns:repeat(2, minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+        .admin-tabs-row { display:flex; align-items:center; gap:10px; }
+        .admin-tabs-row .admin-tabs { margin-bottom:0; }
+        .admin-mode .admin-tabs-row .admin-sync-btn { width:44px; min-width:44px; height:44px; min-height:44px; flex:none; }
+        .admin-mode .admin-stat { flex-direction:column-reverse; padding:7px 10px 7px 14px; border-radius:14px; }
+        .admin-mode .admin-stat-value { font-size:19px; font-weight:800; }
+        .admin-mode .admin-stats-row .admin-stat-label { min-height:0; font-size:11px; font-weight:600; white-space:nowrap; }
+        .admin-mode .admin-sync-btn { transition:transform .3s; }
+        .admin-mode .admin-sync-btn:hover { transform:rotate(180deg); }
+
+        .admin-addbar { display:grid; grid-template-columns:minmax(180px, 1fr) 3fr; gap:14px; align-items:center; padding:14px 18px; margin-bottom:14px; }
+        .admin-addbar-title .section-title { margin:0; }
+        .admin-addbar-title .section-subtitle { margin:3px 0 0; }
+        .admin-addbar-preview { color:var(--brand-600); }
+        .admin-addbar-form { display:grid; grid-template-columns:1fr 1fr auto auto auto; gap:10px; align-items:center; }
+        .admin-addbar-form .admin-compact-setting { margin:0; padding:5px 10px; }
+        .admin-addbar-form .btn { min-height:44px; white-space:nowrap; padding:0 22px; }
+
+        .admin-mode .admin-main-grid { grid-template-columns:1fr; }
+
+        /* ===== Trang khách: đồng bộ phong cách với trang admin ===== */
+        .shop-head { display:flex !important; align-items:center; gap:12px; }
+        .shop-head-ico, .cust-title-ico { flex:none; width:42px; height:42px; border-radius:14px; display:grid; place-items:center; font-size:20px; background:#e6f6f8; }
+        .shop-head .section-title { margin:0; }
+        .shop-head .section-subtitle { margin:2px 0 0; }
+        .cust-title-ico { display:inline-grid; width:34px; height:34px; font-size:16px; margin-right:10px; vertical-align:middle; background:#e0ecff; }
+        .shop-view .shop-search-card .search-input { border-color:#14b8a6; box-shadow:0 0 0 4px rgba(20,184,166,.14); background:#fff; }
+        .shop-view .shop-card { padding:14px 12px 12px !important; gap:10px !important; border-radius:22px; align-items:stretch; text-align:center; }
+        .shop-view .grid-products { grid-template-columns:repeat(auto-fit, minmax(150px, 220px)); justify-content:center; }
+        .shop-view .shop-card .product-main { display:grid; justify-items:center; gap:8px; }
+        .shop-view .shop-card .sc-pid { flex-direction:column; gap:0; width:100%; padding:12px 8px; border-radius:20px; border:0; color:#fff; background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 12px 22px -10px rgba(14,116,144,.8); }
+        .shop-view .shop-card .sc-pid small { font-size:10px; font-weight:700; letter-spacing:1.5px; opacity:.85; line-height:1; }
+        .shop-view .shop-card .sc-pid b { font-size:36px; font-weight:900; line-height:1.1; letter-spacing:-1px; color:#fff; }
+        .shop-view .shop-card.sc-reserved .sc-pid, .shop-view .shop-card.sc-customer_payment .sc-pid, .shop-view .shop-card.sc-pending_payment .sc-pid { background:linear-gradient(135deg,#d97706,#fbbf24); box-shadow:0 12px 22px -10px rgba(217,119,6,.8); }
+        .shop-view .shop-card.sc-waiting_confirm .sc-pid { background:linear-gradient(135deg,#4f46e5,#818cf8); box-shadow:0 12px 22px -10px rgba(79,70,229,.8); }
+        .shop-view .shop-card.sc-sold .sc-pid { background:linear-gradient(135deg,#94a3b8,#cbd5e1); box-shadow:none; }
+        .shop-view .shop-card .sc-price { font-size:20px; font-weight:800; color:#b45309; letter-spacing:-.3px; }
+        .shop-view .shop-card.sc-sold .sc-price { color:#8aa0ac; }
+        .shop-view .shop-card .product-buy-btn { width:100%; background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 10px 20px -8px rgba(14,116,144,.7); }
+        .shop-steps li > span, .shop-step-btn > span { background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 8px 14px -8px rgba(14,116,144,.8); }
+        .shop-tabs { background:#fff; border:1px solid var(--line); box-shadow:var(--shadow); padding:6px; }
+        .shop-tab { padding:10px 8px; }
+        .shop-tab.active { background:linear-gradient(135deg,#0e7490,#0891b2); color:#fff; box-shadow:0 8px 16px -8px rgba(14,116,144,.8); }
+        .shop-tab span { display:inline-flex; align-items:center; justify-content:center; gap:6px; }
+        .shop-tab .admin-badge { font-style:normal; margin-left:0; }
+        .cust-form { grid-template-columns:repeat(2, minmax(0,1fr)) !important; gap:10px !important; }
+        .cust-form > * { min-width:0; }
+        .cust-full, .cust-note, .cust-save { grid-column:1 / -1; }
+        .cust-note { padding:10px 12px; border-radius:14px; background:#fff8e6; border:1px solid #fde7b0; color:#92580a; font-size:12.5px; line-height:1.45; }
+        .cust-field { position:relative; }
+        .cust-fi { position:absolute; left:13px; top:23px; transform:translateY(-50%); font-size:15px; opacity:.8; pointer-events:none; }
+        .cust-field .input { padding-left:40px; }
+        .cust-save { margin-top:6px; width:100%; min-height:50px; border-radius:16px; font-size:15px; font-weight:800; background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 12px 22px -10px rgba(14,116,144,.8); }
+
+        .ord-head { display:flex; align-items:center; gap:12px; }
+        .customer-order-section { border-radius:20px !important; }
+        .customer-order-item { display:flex !important; align-items:center; gap:14px; padding:10px 12px !important; border-radius:18px !important; background:#fff; }
+        .ord-id { flex:none; width:60px; height:60px; border-radius:18px; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#fff; background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 10px 18px -10px rgba(14,116,144,.8); }
+        .ord-id.waiting { background:linear-gradient(135deg,#4f46e5,#818cf8); box-shadow:0 10px 18px -10px rgba(79,70,229,.8); }
+        .ord-id.done { background:linear-gradient(135deg,#16a34a,#4ade80); box-shadow:0 10px 18px -10px rgba(22,163,74,.8); }
+        .ord-id small { font-size:9px; font-weight:700; letter-spacing:1.5px; opacity:.85; line-height:1; }
+        .ord-id b { font-size:24px; font-weight:900; line-height:1.1; letter-spacing:-.5px; }
+        .ord-info { min-width:0; display:grid; gap:4px; }
+        .ord-info .customer-order-money { margin:0; font-size:18px; font-weight:800; color:#b45309; }
+        .ord-chip { justify-self:start; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700; background:#eef2f6; color:#475569; }
+        .ord-chip.waiting { background:#eef2ff; color:#4338ca; }
+        .ord-chip.done { background:#d9f7ec; color:#047857; }
+
+        .continue-payment-box.cpb { padding:14px; border-radius:22px; border:1px solid #fde68a; background:linear-gradient(180deg,#fffbeb,#fff); box-shadow:0 10px 24px -14px rgba(217,119,6,.5); }
+        .cpb-top { display:flex; align-items:center; gap:14px; }
+        .ord-id.pay { width:68px; height:68px; background:linear-gradient(135deg,#d97706,#fbbf24); box-shadow:0 10px 18px -10px rgba(217,119,6,.8); }
+        .ord-id.pay b { font-size:28px; }
+        .cpb-info { display:grid; gap:3px; min-width:0; }
+        .cpb-info .customer-order-money { margin:0; font-size:21px; font-weight:800; color:#b45309; }
+        .cpb-info small { font-size:12px; color:var(--muted); line-height:1.35; }
+        .ord-chip.pay { background:#fef3c7; color:#b45309; }
+        .cpb-actions { display:grid; grid-template-columns:auto 1fr; gap:10px; margin-top:12px; }
+        .cpb-actions .btn { min-height:46px; border-radius:14px; font-weight:800; font-size:14px; }
+        .cpb-go { background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 10px 20px -8px rgba(14,116,144,.7); }
+
+        /* ===== Trang thanh toán: đồng bộ trang khách ===== */
+        .payment-back-row .back-arrow-btn { border-radius:999px; background:#fff; border:1px solid var(--line); box-shadow:var(--shadow); color:var(--brand-600); font-weight:700; }
+        .payment-alert-header { border:1px solid #fecdd3 !important; background:linear-gradient(135deg,#fff1f2,#fff7ed) !important; border-radius:22px !important; box-shadow:0 10px 24px -14px rgba(225,29,72,.45) !important; padding:14px 16px !important; }
+        .payment-header-warning { display:flex; align-items:center; justify-content:center; gap:10px; color:#be123c !important; font-size:15px !important; font-weight:800 !important; line-height:1.4; text-align:left !important; }
+        .pay-warn-ico { flex:none; width:38px; height:38px; border-radius:12px; display:grid; place-items:center; font-size:19px; background:#ffe4e6; }
+        .pay-card, .pay-page .qr-wrap { border-radius:24px !important; border:1px solid var(--line); box-shadow:var(--shadow); }
+        .pay-summary { display:flex; align-items:center; gap:14px; margin:14px 0 10px; padding:12px; border-radius:20px; border:1px solid #fde68a; background:linear-gradient(180deg,#fffbeb,#fff); }
+        .pay-summary-info small { font-size:12px; color:var(--muted); font-weight:600; }
+        .pay-summary-info p { margin:2px 0 0; font-size:24px; font-weight:800; color:#b45309; letter-spacing:-.4px; }
+        .pay-page .info-line.highlight { background:#ecfbfd; border-color:#d4f3f8; }
+        .pay-page .qr-timer { display:inline-block; padding:6px 18px; margin:10px auto 6px; border-radius:999px; background:#ecfbfd; border:1px solid #d4f3f8; font-size:24px; }
+        .pay-page .qr-save-btn { border-radius:14px; border:1.5px solid #14b8a6; color:#0e7490; background:#f0fdfa; font-weight:700; }
+        .payment-top-actions { border-radius:22px !important; }
+        .payment-top-actions .btn { border-radius:15px; font-weight:800; }
+        .payment-confirm-btn { background:linear-gradient(135deg,#0e7490,#14b8a6) !important; color:#fff !important; box-shadow:0 10px 20px -8px rgba(14,116,144,.7) !important; }
+        .payment-cancel-btn { background:#fff1f2; color:#be123c; border:1px solid #fecdd3; }
+
+        /* Phân trang */
+        .pager { display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap; margin:16px auto 4px; padding:6px; width:fit-content; max-width:100%; background:#fff; border:1px solid var(--line); border-radius:999px; box-shadow:var(--shadow-sm); }
+        .pager-btn { min-width:38px; height:38px; padding:0 8px; border:0; border-radius:999px; background:transparent; color:var(--brand-600); font-weight:700; font-size:14px; cursor:pointer; display:inline-grid; place-items:center; transition:background .15s, transform .15s, box-shadow .15s; font-family:inherit; }
+        .pager-btn:hover:not(:disabled):not(.active) { background:var(--brand-50); transform:translateY(-1px); }
+        .pager-btn:disabled { opacity:.35; cursor:not-allowed; }
+        .pager-arrow { font-size:22px; line-height:1; padding-bottom:3px; background:var(--brand-50); }
+        .pager-num.active { color:#fff; background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 8px 16px -8px rgba(14,116,144,.8); cursor:default; }
+        .pager-gap { min-width:20px; text-align:center; color:var(--muted); font-weight:700; }
+        .pager-current { padding:0 14px; font-size:14px; color:var(--muted); font-weight:600; white-space:nowrap; }
+        .pager-current b { display:inline-grid; place-items:center; min-width:30px; height:30px; margin-left:4px; padding:0 8px; border-radius:999px; color:#fff; background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 8px 16px -8px rgba(14,116,144,.8); }
+        @media (max-width:420px) { .pager-btn { min-width:34px; height:34px; } .pager { gap:3px; padding:5px; } }
+
+        /* Hộp thoại xác nhận hủy đơn */
+        .cfm-dialog-scrim { position:fixed; inset:0; z-index:200; background:rgba(15,42,53,.55); display:flex; align-items:center; justify-content:center; padding:20px; animation:adminPopFade .15s ease; font-family:inherit; }
+        .cfm-dialog { width:min(380px, 100%); background:#fff; border-radius:22px; padding:22px 20px 18px; text-align:center; box-shadow:0 40px 80px -20px rgba(15,42,53,.6); animation:adminPopIn .2s ease; }
+        .cfm-dialog-ico { width:54px; height:54px; margin:0 auto 10px; border-radius:50%; display:grid; place-items:center; font-size:26px; background:#fff1f3; }
+        .cfm-dialog h3 { margin:0 0 6px; font-size:18px; font-weight:800; color:#0f172a; }
+        .cfm-dialog p { margin:0 0 16px; font-size:13.5px; line-height:1.5; color:#64748b; }
+        .cfm-dialog p b { color:#0f172a; }
+        .cfm-dialog-actions { display:flex; gap:8px; }
+        .cfm-dialog-actions .btn { flex:1; min-height:44px; padding:0 10px; white-space:nowrap; }
+        /* Popup / màn "Đơn cần xác nhận" */
+        .cfm-head { display:flex; align-items:center; gap:12px; margin-bottom:14px; }
+        .cfm-head-text { flex:1; min-width:0; }
+        .cfm-head-text .section-title, .cfm-head-text .section-subtitle { margin:0; }
+        .cfm-head-text .section-subtitle { margin-top:3px; }
+        .cfm-bell { flex:none; width:46px; height:46px; border-radius:15px; display:grid; place-items:center; font-size:22px; background:linear-gradient(135deg,#fde7b0,#fbbf24); box-shadow:0 10px 20px -10px rgba(217,119,6,.7); }
+        .cfm-close { flex:none; white-space:nowrap; }
+        .cfm-empty { padding:28px 12px; text-align:center; border:1.5px dashed var(--line); border-radius:16px; color:var(--muted); background:var(--brand-50); }
+        .cfm-empty span { display:block; font-size:28px; margin-bottom:6px; }
+        .cfm-card { display:grid; grid-template-columns:auto 1fr auto; gap:14px; align-items:center; padding:12px 14px; border-left-width:5px; background:linear-gradient(180deg,#fffdf6,#fff 40%); }
+        .cfm-id { width:74px; height:74px; border-radius:20px; display:flex; flex-direction:column; align-items:center; justify-content:center; color:#fff; background:linear-gradient(135deg,#0e7490,#14b8a6); box-shadow:0 12px 22px -10px rgba(14,116,144,.8); }
+        .cfm-id small { font-size:10px; font-weight:700; letter-spacing:1.5px; opacity:.85; line-height:1; }
+        .cfm-id b { font-size:30px; font-weight:900; line-height:1.1; letter-spacing:-1px; color:#fff; }
+        .cfm-body { display:grid; gap:6px; min-width:0; justify-items:start; }
+        .cfm-line { display:flex; align-items:center; gap:8px; font-size:14px; }
+        .cfm-line b { color:var(--ink); word-break:break-word; }
+        .cfm-ico { flex:none; width:26px; height:26px; border-radius:8px; display:grid; place-items:center; font-size:13px; background:#f1f7f9; }
+        .cfm-ship { display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+        .cfm-ship.has { background:#fff1d6; color:#b45309; }
+        .cfm-ship.none { background:#e8edf1; color:#64748b; }
+        .cfm-side { display:grid; gap:8px; justify-items:end; }
+        .cfm-amount { font-size:20px; font-weight:800; color:#b45309; letter-spacing:-.3px; white-space:nowrap; }
+        .cfm-actions { display:flex; gap:6px; }
+        .cfm-actions .btn { min-height:36px; padding:0 14px; white-space:nowrap; }
+        @media (max-width:560px) { .cfm-card { grid-template-columns:auto 1fr; } .cfm-side { grid-column:1 / -1; grid-template-columns:1fr; justify-items:stretch; padding-top:8px; border-top:1px solid var(--line); } .cfm-amount { text-align:left; } .cfm-actions .btn { flex:1; } .cfm-head-text .section-subtitle { display:none; } }
+        .admin-popup-scrim { position:fixed; inset:0; z-index:100; background:rgba(15,42,53,.45); backdrop-filter:blur(3px); display:flex; align-items:center; justify-content:center; padding:16px; animation:adminPopFade .2s ease; }
+        .admin-popup { position:relative; width:min(720px, 100%); border-radius:24px; animation:adminPopIn .25s ease; }
+        .admin-popup-scroll { max-height:calc(100vh - 32px); overflow:auto; border-radius:24px; overscroll-behavior:contain; }
+        .admin-popup-scroll > .card { margin:0; box-shadow:0 40px 80px -20px rgba(15,42,53,.55); }
+        .admin-popup .cfm-head { padding-right:46px; }
+        .admin-popup-x { position:absolute; top:14px; right:14px; z-index:5; width:34px; height:34px; border-radius:50%; border:1px solid #ffd5db; background:#fff1f3; color:#e11d48; font-size:16px; font-weight:800; line-height:1; display:grid; place-items:center; cursor:pointer; box-shadow:0 6px 14px -6px rgba(225,29,72,.5); transition:.2s; }
+        .admin-popup-x:hover { background:#e11d48; color:#fff; border-color:#e11d48; }
+        @keyframes adminPopFade { from { opacity:0; } to { opacity:1; } }
+        @keyframes adminPopIn { from { opacity:0; transform:translateY(16px) scale(.97); } to { opacity:1; transform:none; } }
+        .admin-fab { position:fixed; right:24px; bottom:24px; z-index:60; width:60px; height:60px; border:0; border-radius:50%; cursor:pointer; font-size:26px; line-height:1; color:#fff;
+          background:linear-gradient(135deg,#f59e0b,#f97316); box-shadow:0 14px 28px -8px rgba(249,115,22,.7); display:grid; place-items:center; transition:transform .2s; }
+        .admin-fab:hover { transform:scale(1.08); }
+        .admin-fab-badge { position:absolute; top:-4px; right:-4px; min-width:24px; height:24px; padding:0 6px; border-radius:999px; background:var(--brand); color:#fff; font-size:12px; font-weight:800; display:grid; place-items:center; border:2px solid #fff; }
+        .admin-fab-tip { position:absolute; right:70px; top:50%; transform:translateY(-50%) translateX(6px); background:#0f172a; color:#fff; font-size:12px; font-weight:600; padding:6px 10px; border-radius:10px; white-space:nowrap; opacity:0; pointer-events:none; transition:.2s; }
+        .admin-fab:hover .admin-fab-tip { opacity:1; transform:translateY(-50%); }
+        .admin-fab.has-orders { animation:adminFabRing 1.6s infinite; }
+        @keyframes adminFabRing { 0%,100% { box-shadow:0 14px 28px -8px rgba(249,115,22,.7), 0 0 0 0 rgba(249,115,22,.5); } 50% { box-shadow:0 14px 28px -8px rgba(249,115,22,.7), 0 0 0 14px rgba(249,115,22,0); } }
+
+        /* Thẻ thống kê: icon màu bên trái như bản thiết kế */
+        .admin-mode .admin-stat { display:grid; grid-template-columns:32px 1fr; grid-template-rows:auto auto; column-gap:10px; align-items:center; padding:8px 12px; }
+        .admin-mode .admin-stat::before { display:none; }
+        .admin-stat-ico { grid-row:1 / span 2; width:32px; height:32px; border-radius:10px; display:grid; place-items:center; font-size:15px; background:#e6f6f8; }
+        .admin-mode .admin-stat:nth-child(1) .admin-stat-ico { background:#e0ecff; }
+        .admin-mode .admin-stat:nth-child(2) .admin-stat-ico { background:#d9f7ec; }
+        .admin-mode .admin-stat:nth-child(3) .admin-stat-ico { background:#fff1d6; }
+        .admin-mode .admin-stat:nth-child(4) .admin-stat-ico { background:#e6f6f8; }
+        .admin-mode .admin-stat-value { grid-column:2; grid-row:1; }
+        .admin-mode .admin-stats-row .admin-stat-label { grid-column:2; grid-row:2; }
+
+        /* Tab dạng viên */
+        .admin-mode .admin-tabs { width:fit-content; grid-template-columns:auto auto; gap:6px; padding:6px; border-radius:16px; }
+        .admin-mode .admin-tab { padding:10px 22px; border-radius:11px; }
+        .admin-mode .admin-tab.active { background:linear-gradient(135deg,var(--brand),#0891b2); box-shadow:0 6px 14px -6px rgba(14,116,144,.7); }
+
+        .admin-mode .admin-tab { display:inline-flex; align-items:center; justify-content:center; gap:8px; }
+        .admin-tab-ico { font-size:15px; line-height:1; }
+        .admin-badge { display:inline-grid; place-items:center; min-width:20px; height:20px; padding:0 6px; margin-left:6px; border-radius:999px; background:#ef4444; color:#fff; font-size:11px; font-weight:800; line-height:1; box-shadow:0 4px 10px -3px rgba(239,68,68,.7); }
+        .admin-mode .admin-tab { white-space:nowrap; }
+        @media (max-width:520px) {
+          .admin-mode .packing-toolbar { flex-wrap:wrap !important; overflow:visible !important; }
+          .admin-mode .packing-toolbar .filter-pill { flex:1 1 auto !important; text-align:center; }
+          .admin-mode .packing-toolbar-icon { flex:1 1 calc(50% - 4px) !important; width:auto !important; height:38px !important; margin-left:0 !important; }
+        }
+        @media (max-width:520px) {
+          .admin-mode .admin-tabs-row { gap:8px; }
+          .admin-mode .admin-tabs-row .admin-tabs { flex:1; min-width:0; width:auto; grid-template-columns:1fr 1fr; gap:4px; padding:4px; }
+          .admin-mode .admin-tab { padding:10px 6px; font-size:13px; gap:5px; }
+          .admin-mode .admin-tab-ico { font-size:14px; }
+          .admin-mode .admin-tabs-row .admin-sync-btn { width:40px; min-width:40px; height:40px; min-height:40px; }
+        }
+
+        /* Sản phẩm: thẻ dạng dọc, lưới nhiều cột */
+        .admin-mode .grid-products { display:grid; grid-template-columns:repeat(auto-fill, minmax(130px, 1fr)); gap:10px; }
+        .admin-mode .admin-product-card { display:flex; flex-direction:column; align-items:center; justify-content:flex-start; gap:6px; padding:10px 10px 8px; height:100%; border-radius:14px; text-align:center; }
+        .admin-mode .admin-product-card .product-main { width:100%; display:flex; flex-direction:column; align-items:center; gap:4px; flex:none; }
+        .admin-mode .admin-product-card .product-label { display:none; margin:0; font-size:11px; font-weight:600; color:var(--muted); }
+        .admin-mode .admin-product-card .product-code { width:100%; font-size:22px; font-weight:800; background:var(--brand-50); border-radius:10px; padding:6px 8px; min-width:0; text-align:center; letter-spacing:-.5px; }
+        .admin-mode .admin-product-card .product-price-status { flex-direction:column; align-items:center; gap:4px; margin:0; }
+        .admin-mode .admin-product-card .product-price-status b { font-size:14px; color:var(--brand-600); }
+        .admin-mode .admin-product-card .admin-actions { width:100%; margin:auto 0 0; padding-top:6px; border-top:1px solid var(--line); justify-content:center; flex-wrap:nowrap; gap:5px; }
+        .admin-mode .admin-product-card .icon-btn { width:28px; height:28px; min-width:28px; font-size:13px; border-radius:9px; }
+        .admin-mode .admin-product-card .status { font-size:11px; padding:2px 8px; }
+        .admin-mode .admin-product-card .holder-box { width:100%; }
+        .admin-mode .pending-pay-grid { grid-template-columns:repeat(auto-fill, minmax(165px, 1fr)); gap:8px; }
+        .admin-mode .pending-pay-grid .admin-product-card { padding:8px 8px 6px; gap:4px; }
+        .admin-mode .pending-pay-grid .admin-product-card .product-code { font-size:18px; padding:4px 6px; }
+        .admin-mode .pending-pay-grid .admin-product-card .product-price-status b { font-size:13px; }
+        .admin-mode .pending-pay-grid .admin-product-card .holder-box { text-align:left; padding:6px 8px; font-size:11px; line-height:1.35; }
+        .admin-mode .pending-pay-grid .admin-product-card .holder-box p { margin:0; font-size:11px; }
+        .admin-mode .pending-pay-grid .admin-product-card .holder-count { font-size:12px; }
+
+        @media (max-width: 1000px) { .admin-addbar { grid-template-columns:1fr; } .admin-addbar-form { grid-template-columns:1fr 1fr; } .admin-addbar-form .admin-compact-setting, .admin-addbar-form .btn { grid-column:auto; } }
+        @media (max-width: 520px) { .admin-fab { right:14px; bottom:14px; width:54px; height:54px; } .admin-fab-tip { display:none; } }
       `}</style>
 
       {toast && <div className="toast">{toast}</div>}
@@ -2168,7 +2387,7 @@ async function confirmDeleteAdminProducts() {
               {mode !== "payment" && <div className="logo">ĐL</div>}
               <div>
                 {mode === "payment" ? (
-                  <h1 className="payment-header-warning">CK XONG TÍCH CHỌN ĐÃ THANH TOÁN VÀ GỬI BILL QUA IG</h1>
+                  <h1 className="payment-header-warning"><span className="pay-warn-ico" aria-hidden="true">⚠️</span>CK XONG TÍCH CHỌN ĐÃ THANH TOÁN VÀ GỬI BILL QUA IG</h1>
                 ) : (
                   <>
                     {mode === "shop" || mode === "admin" ? <h1 className="shop-title">Đinh Linh<br />pass đồ</h1> : <h1>Đinh Linh pass đồ</h1>}
@@ -2328,13 +2547,10 @@ function HeaderSlideshow() {
 function ProductCardItem({ product, displayStatus, canBuy, isBuyingThis, isBuyingOther, isBuying, onBuy }) {
   return (
     <article className={`card product-card shop-card sc-${displayStatus}`}>
-      <div className="sc-head">
-        <span className="sc-label">ID</span>
-        <span className={statusClass(displayStatus)}>{statusLabel(displayStatus)}</span>
-      </div>
       <div className="product-main">
-        <div className="product-code">{product.idCode}</div>
+        <div className="product-code sc-pid"><small>ID</small><b>{product.idCode}</b></div>
         <div className="sc-price">{money(product.price)}</div>
+        <span className={statusClass(displayStatus)}>{statusLabel(displayStatus)}</span>
         {product.reservedByIg && ["reserved", "customer_payment", "pending_payment", "waiting_confirm"].includes(displayStatus) && (
           <p className="product-holder">
             👤 <b>{product.reservedByIg}</b> {displayStatus === "waiting_confirm" ? "đã chuyển khoản, chờ shop xác nhận" : "đang thanh toán"}
@@ -2347,7 +2563,7 @@ function ProductCardItem({ product, displayStatus, canBuy, isBuyingThis, isBuyin
         style={{ opacity: canBuy && !isBuyingOther ? 1 : .55, cursor: canBuy && !isBuying ? "pointer" : "not-allowed" }}
         onClick={onBuy}
       >
-        {isBuyingThis ? "Đang giữ..." : canBuy ? "Mua ngay" : displayStatus === "sold" ? "Đã bán" : displayStatus === "waiting_confirm" ? "Đang chờ shop xác nhận" : "Đang có người giữ"}
+        {isBuyingThis ? "Đang giữ..." : canBuy ? "🛒 Mua ngay" : displayStatus === "sold" ? "Đã bán" : displayStatus === "waiting_confirm" ? "Đang chờ shop xác nhận" : "Đang có người giữ"}
       </button>
     </article>
   );
@@ -2593,7 +2809,7 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
           <small>{buyerSummary ? "Đã nhập ✓" : "Chưa nhập"}</small>
         </button>
         <button type="button" role="tab" aria-selected={shopTab === "orders"} className={shopTab === "orders" ? "shop-tab active" : "shop-tab"} onClick={() => setShopTab("orders")}>
-          <span>📦 Đơn của bạn</span>
+          <span>📦 Đơn của bạn{hasBuyerPhone && waitingConfirmOrders.length > 0 && <i className="admin-badge">{waitingConfirmOrders.length}</i>}</span>
           <small>{hasBuyerPhone ? `Chờ xác nhận ${waitingConfirmOrders.length} · Đã chốt ${closedOrders.length}` : "Nhập SĐT để xem"}</small>
         </button>
       </div>
@@ -2601,34 +2817,37 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
       {shopTab === "info" && <section className="card shop-tab-panel" id="buyer-info-section" style={{ scrollMarginTop: 12, order: 3 }}>
         <button className="between" style={{ width: "100%", border: 0, background: "transparent", padding: 0, textAlign: "left" }} onClick={() => setShowBuyerForm((value) => !value)}>
           <div style={{ minWidth: 0 }}>
-            <h2 style={{ marginBottom: 3 }}>Thông tin khách</h2>
+            <h2 style={{ marginBottom: 3 }}><span className="cust-title-ico" aria-hidden="true">👤</span>Thông tin khách</h2>
             {!showBuyerForm && buyerSummary ? (
               <p className="muted buyer-summary">{buyerSummary}</p>
-            ) : (
+            ) : !showBuyerForm ? (
               <p className="muted">Vui lòng nhập đầy đủ thông tin nhận hàng. Tất cả các trường địa chỉ đều bắt buộc.</p>
-            )}
+            ) : null}
           </div>
           <span className="status available">{showBuyerForm ? "Ẩn" : buyerSummary ? "Sửa" : "Nhập"}</span>
         </button>
         {showBuyerForm && (
-          <div className="form-grid customer-form-grid" style={{ marginTop: 12 }}>
-            <div><input id="buyer-ig" className="input" value={buyerIg} onChange={(event) => setBuyerIg(event.target.value)} placeholder="Tên IG *" required /></div>
-            <div><input id="buyer-name" className="input" value={buyerFullName} onChange={(event) => setBuyerFullName(event.target.value)} placeholder="Họ tên *" required /></div>
-            <div><input id="buyer-phone" className="input" value={buyerPhone} onChange={(event) => setBuyerPhone(event.target.value)} placeholder="SĐT *" inputMode="tel" required />{phoneError && <p className="field-error">{phoneError}</p>}</div>
-            <div><input id="buyer-address" className="input" value={buyerAddress} onChange={(event) => setBuyerAddress(event.target.value)} placeholder="Địa chỉ chi tiết *" required /></div>
-            <div>
+          <div className="form-grid customer-form-grid cust-form" style={{ marginTop: 12 }}>
+            <div className="cust-note">📍 Vui lòng nhập đầy đủ thông tin nhận hàng. Tất cả các trường địa chỉ đều bắt buộc.</div>
+            <div className="cust-field"><span className="cust-fi" aria-hidden="true">📸</span><input id="buyer-ig" className="input" value={buyerIg} onChange={(event) => setBuyerIg(event.target.value)} placeholder="Tên IG *" required /></div>
+            <div className="cust-field"><span className="cust-fi" aria-hidden="true">🙂</span><input id="buyer-name" className="input" value={buyerFullName} onChange={(event) => setBuyerFullName(event.target.value)} placeholder="Họ tên *" required /></div>
+            <div className="cust-field cust-full"><span className="cust-fi" aria-hidden="true">📞</span><input id="buyer-phone" className="input" value={buyerPhone} onChange={(event) => setBuyerPhone(event.target.value)} placeholder="SĐT *" inputMode="tel" required />{phoneError && <p className="field-error">{phoneError}</p>}</div>
+            <div className="cust-field cust-full">
+              <span className="cust-fi" aria-hidden="true">🗺️</span>
               <select id="buyer-province" className="input" value={selectedProvinceCode} onChange={handleProvinceChange} required disabled={addressOptionsLoading && !addressOptions.provinces.length}>
                 <option value="">Chọn Tỉnh/Thành phố *</option>
                 {addressOptions.provinces.map((province) => <option key={province.code} value={province.code}>{province.name}</option>)}
               </select>
             </div>
-            <div>
+            <div className="cust-field cust-full">
+              <span className="cust-fi" aria-hidden="true">📍</span>
               <select id="buyer-district" className="input" value={selectedDistrictCode} onChange={handleDistrictChange} required disabled={!selectedProvinceCode || addressOptionsLoading}>
                 <option value="">Chọn Quận/Huyện *</option>
                 {addressOptions.districts.map((district) => <option key={district.code} value={district.code}>{district.name}</option>)}
               </select>
             </div>
-            <div>
+            <div className="cust-field cust-full">
+              <span className="cust-fi" aria-hidden="true">📍</span>
               <select id="buyer-ward" className="input" value={selectedWardCode} onChange={handleWardChange} required disabled={!selectedDistrictCode || addressOptionsLoading}>
                 <option value="">Chọn Phường/Xã *</option>
                 {addressOptions.wards.map((ward) => <option key={ward.code} value={ward.code}>{ward.name}</option>)}
@@ -2636,29 +2855,39 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
               {addressOptionsError && <p className="field-error">{addressOptionsError}</p>}
               {addressError && <p className="field-error">{addressError}</p>}
             </div>
+            <div className="cust-field cust-full"><span className="cust-fi" aria-hidden="true">🏠</span><input id="buyer-address" className="input" value={buyerAddress} onChange={(event) => setBuyerAddress(event.target.value)} placeholder="Địa chỉ chi tiết (số nhà, tên đường) *" required /></div>
+            <button type="button" className="btn cust-save" onClick={() => (buyerSummary ? setShowBuyerForm(false) : goToBuyerForm())}>✓ Lưu thông tin</button>
           </div>
         )}
       </section>}
 
       {continuePaymentOrder && (
-        <section className="continue-payment-box" style={{ order: 0 }}>
-          <div className="between" style={{ alignItems: "center" }}>
-            <div><b>Bạn có đơn đang chờ thanh toán</b><p className="muted">ID: {continuePaymentOrder.productCode} · Tổng: {money(continuePaymentOrder.amount)}</p></div>
-            <div className="row" style={{ flexWrap: "wrap", justifyContent: "flex-end" }}>
-              <button className="btn small" onClick={onContinuePayment}>Tiếp tục thanh toán</button>
-              <button className="btn payment-cancel-btn small" onClick={() => onCancelContinuePayment?.(continuePaymentOrder)}>Hủy đơn</button>
+        <section className="continue-payment-box cpb" style={{ order: 0 }}>
+          <div className="cpb-top">
+            <div className="ord-id pay"><small>ID</small><b>{continuePaymentOrder.productCode}</b></div>
+            <div className="cpb-info">
+              <span className="ord-chip pay">⏳ Đang chờ thanh toán</span>
+              <p className="customer-order-money">{money(continuePaymentOrder.amount)}</p>
+              <small>Hoàn tất chuyển khoản để giữ sản phẩm.</small>
             </div>
+          </div>
+          <div className="cpb-actions">
+            <button className="btn payment-cancel-btn" onClick={() => onCancelContinuePayment?.(continuePaymentOrder)}>✕ Hủy đơn</button>
+            <button className="btn cpb-go" onClick={onContinuePayment}>💳 Tiếp tục thanh toán</button>
           </div>
         </section>
       )}
 
       {shopTab === "orders" && <section className="card customer-orders-card shop-tab-panel" style={{ order: 3 }}>
         <div className="between customer-orders-top">
-          <div style={{ minWidth: 0 }}>
+          <div className="ord-head" style={{ minWidth: 0 }}>
+            <span className="shop-head-ico" style={{ background: "#fff1e0" }} aria-hidden="true">📦</span>
+            <div style={{ minWidth: 0 }}>
             <b style={{ fontSize: 18 }}>Đơn của bạn</b>
             <p className="muted" style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
               {!hasBuyerPhone ? "Nhập đúng SĐT để xem đơn của bạn" : "Theo dõi trạng thái đơn hàng của bạn tại đây"}
             </p>
+            </div>
             {hasBuyerPhone && (
               <div className="customer-orders-summary">
                 <span className="customer-orders-chip waiting">Chờ xác nhận: {waitingConfirmOrders.length}</span>
@@ -2675,15 +2904,14 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
               <>
                 <div className="customer-order-section waiting">
                   <div className="customer-order-section-title">
-                    <b>Đơn chờ xác nhận</b>
+                    <b>⏳ Đơn chờ xác nhận</b>
                     <span className="customer-order-count">{waitingConfirmOrders.length} đơn</span>
                   </div>
                   {waitingConfirmOrders.length ? (
                     waitingConfirmOrders.map((order) => (
                       <div key={order.id} className="customer-order-item">
-                        <p className="customer-order-id">ID: {order.productCode}</p>
-                        <p className="customer-order-money">{money(order.amount)}</p>
-                        <p className="muted">Shop đang kiểm tra chuyển khoản của bạn.</p>
+                        <div className="ord-id waiting"><small>ID</small><b>{order.productCode}</b></div>
+                        <div className="ord-info"><p className="customer-order-money">{money(order.amount)}</p><span className="ord-chip waiting">⏳ Shop đang kiểm tra chuyển khoản</span></div>
                       </div>
                     ))
                   ) : (
@@ -2693,15 +2921,14 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
 
                 <div className="customer-order-section done">
                   <div className="customer-order-section-title">
-                    <b>Đơn đã chốt</b>
+                    <b>✅ Đơn đã chốt</b>
                     <span className="customer-order-count">{closedOrders.length} đơn</span>
                   </div>
                   {closedOrders.length ? (
                     closedOrders.map((order) => (
                       <div key={order.id} className="customer-order-item">
-                        <p className="customer-order-id">ID: {order.productCode}</p>
-                        <p className="customer-order-money">{money(order.amount)}</p>
-                        <p className="muted">{statusLabel(order.packed ? "packed" : "unpacked")}</p>
+                        <div className={order.packed ? "ord-id done" : "ord-id"}><small>ID</small><b>{order.productCode}</b></div>
+                        <div className="ord-info"><p className="customer-order-money">{money(order.amount)}</p><span className={order.packed ? "ord-chip done" : "ord-chip"}>{order.packed ? "📦" : "🛍️"} {statusLabel(order.packed ? "packed" : "unpacked")}</span></div>
                       </div>
                     ))
                   ) : (
@@ -2715,7 +2942,8 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
       </section>}
 
       <section className="card shop-search-card" style={{ order: 1 }}>
-        <div className="section-head" style={{ marginBottom: 10 }}>
+        <div className="section-head shop-head" style={{ marginBottom: 10 }}>
+          <div className="shop-head-ico" aria-hidden="true">🔎</div>
           <div>
             <h2 className="section-title">Tìm sản phẩm</h2>
             <p className="section-subtitle">Nhập chính xác số ID ghi trên sản phẩm</p>
@@ -2764,7 +2992,7 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
             <li><span>3</span><div><b>Quét QR chuyển khoản</b><p>Chuyển xong bấm “Đã thanh toán” và gửi bill qua IG.</p></div></li>
           </ol>
         ))}
-        {!search && (productPage > 1 || productHasNextPage) && <div className="pagination"><button className="btn secondary small" disabled={productPage === 1 || productLoading} onClick={onProductPrevPage} aria-label="Trang trước">&lt;</button><button className="btn small active-page">Trang {productPage}</button><button className="btn secondary small" disabled={!productHasNextPage || productLoading} onClick={onProductNextPage} aria-label="Trang sau">&gt;</button></div>}
+        {!search && (productPage > 1 || productHasNextPage) && <Pager page={productPage} hasNext={productHasNextPage} loading={productLoading} onPrev={onProductPrevPage} onNext={onProductNextPage} />}
       </section>
     </div>
   );
@@ -2795,37 +3023,43 @@ function PaymentView({ activeOrders, selectedOrder, selectedOrderId, setSelected
   async function confirmCancelPayment() { if (!cancelNoticeOrder) return; await handleCancelOrder(cancelNoticeOrder); setCancelNoticeOrder(null); setSelectedOrderId(""); clearSavedPaymentOrderId(); onGoHome?.(); }
 
   return (
-    <div style={{ display: "grid", gap: 14 }}>
+    <div className="payment-view pay-page" style={{ display: "grid", gap: 14 }}>
       {expiredNoticeOrder && <div className="modal-backdrop"><div className="modal"><h2>Đã hết thời gian chuyển tiền</h2><p className="muted">Đơn <b>{expiredNoticeOrder.productCode}</b> đã quá thời gian thanh toán. Sản phẩm sẽ được mở lại nếu bạn chưa chuyển tiền.</p><p className="muted">Nếu bạn vừa chuyển khoản xong, hãy bấm “Tôi đã chuyển rồi” để gửi thông báo cho shop.</p><div className="row" style={{ justifyContent: "center", marginTop: 14, flexWrap: "wrap" }}><button className="btn secondary modal-home-btn" onClick={closeExpiredNotice}>Trang chủ</button><button className="btn payment-confirm-btn" disabled={isBeyondGrace} style={{ opacity: isBeyondGrace ? .55 : 1, cursor: isBeyondGrace ? "not-allowed" : "pointer" }} onClick={confirmTransferredAfterExpired}>Tôi đã chuyển rồi</button></div></div></div>}
       {cancelNoticeOrder && <div className="modal-backdrop"><div className="modal cancel-modal" role="dialog" aria-modal="true" aria-labelledby="cancel-title"><div className="cancel-icon" aria-hidden="true">!</div><h2 id="cancel-title" className="cancel-title">Hủy đơn này?</h2><p className="cancel-sub">Bạn đang hủy đơn của sản phẩm</p><div className="cancel-order"><div><span>ID sản phẩm</span><b>{cancelNoticeOrder.productCode}</b></div>{cancelNoticeOrder.amount ? <div><span>Số tiền</span><b>{money(cancelNoticeOrder.amount)}</b></div> : null}</div><p className="cancel-note">Sau khi hủy, sản phẩm sẽ được mở lại và người khác có thể mua. Nếu bạn đã chuyển khoản, đừng hủy đơn.</p><div className="cancel-actions"><button className="btn cancel-keep-btn" onClick={() => setCancelNoticeOrder(null)}>Giữ đơn</button><button className="btn cancel-confirm-btn" onClick={confirmCancelPayment}>Vẫn hủy đơn</button></div></div></div>}
       {orderToShow ? (
         <>
           <section className="payment-layout">
-            <div className="card" style={{ padding: 12 }}>
-              <h2 style={{ marginBottom: 8 }}>Thông tin thanh toán</h2>
+            <div className="card pay-card" style={{ padding: 16 }}>
+              <div className="shop-head">
+                <div className="shop-head-ico" style={{ background: "#e0f7ee" }} aria-hidden="true">💳</div>
+                <div><h2 className="section-title" style={{ margin: 0 }}>Thông tin thanh toán</h2><p className="section-subtitle" style={{ margin: "2px 0 0" }}>Kiểm tra lại trước khi chuyển khoản</p></div>
+              </div>
+              <div className="pay-summary">
+                <div className="ord-id pay"><small>ID</small><b>{orderToShow.productCode}</b></div>
+                <div className="pay-summary-info"><small>Tổng cần chuyển</small><p>{money(orderToShow.amount)}</p></div>
+              </div>
               <div className="payment-info">
-                <InfoLine label="ID sản phẩm" value={orderToShow.productCode} />
-                <InfoLine label="SĐT" value={orderToShow.buyerPhone || "-"} />
-                <InfoLine label="Giá sản phẩm" value={money(orderToShow.productPrice)} />
-                <InfoLine label="Phí ship" value={money(orderToShow.shippingFee)} />
+                <InfoLine label="📞 SĐT" value={orderToShow.buyerPhone || "-"} />
+                <InfoLine label="🏷️ Giá sản phẩm" value={money(orderToShow.productPrice)} />
+                <InfoLine label="🚚 Phí ship" value={money(orderToShow.shippingFee)} />
                 {Number(orderToShow.shippingFee || 0) > 0 && <p className="shipping-note">Đơn đầu tiên được cộng thêm 20.000đ phí ship.</p>}
-                <InfoLine label="Tổng cần chuyển" value={money(orderToShow.amount)} highlight copyValue={Number(orderToShow.amount || 0)} />
-                <InfoLine label={`Số TK (${BANK_CONFIG.id})`} value={BANK_CONFIG.account} copyValue={BANK_CONFIG.account} />
-                <InfoLine label="Chủ TK" value={BANK_CONFIG.owner} />
-                <InfoLine label="Nội dung CK" value={createTransferContent(orderToShow)} copyValue={createTransferContent(orderToShow)} />
+                <InfoLine label="💰 Tổng cần chuyển" value={money(orderToShow.amount)} highlight copyValue={Number(orderToShow.amount || 0)} />
+                <InfoLine label={`🏦 Số TK (${BANK_CONFIG.id})`} value={BANK_CONFIG.account} copyValue={BANK_CONFIG.account} />
+                <InfoLine label="👤 Chủ TK" value={BANK_CONFIG.owner} />
+                <InfoLine label="📝 Nội dung CK" value={createTransferContent(orderToShow)} copyValue={createTransferContent(orderToShow)} />
               </div>
             </div>
             <div className="qr-wrap">
               <img src={createVietQrUrl(orderToShow)} alt="Mã QR chuyển khoản" />
-              <div className="qr-timer">{countdown(secondsLeft)}</div>
+              <div className="qr-timer">⏱ {countdown(secondsLeft)}</div>
               <p className="qr-note">Vui lòng chuyển khoản trong thời gian mã QR có hiệu lực</p>
               <button type="button" className="btn secondary qr-save-btn" onClick={() => handleDownloadQr?.(orderToShow)}>⬇ Lưu QR về máy</button>
               {Number(orderToShow.shippingFee || 0) > 0 && <p className="shipping-note">Đơn đầu tiên được cộng thêm 20.000đ phí ship.</p>}
             </div>
           </section>
           <div className="payment-top-actions">
-            <button className="btn payment-cancel-btn" disabled={isBeyondGrace} style={{ opacity: isBeyondGrace ? .55 : 1, cursor: isBeyondGrace ? "not-allowed" : "pointer" }} onClick={() => !isBeyondGrace && setCancelNoticeOrder(orderToShow)}>Hủy</button>
-            <button className="btn payment-confirm-btn" disabled={isBeyondGrace} style={{ opacity: isBeyondGrace ? .55 : 1, cursor: isBeyondGrace ? "not-allowed" : "pointer" }} onClick={() => !isBeyondGrace && handleConfirmTransferred(orderToShow)}>Đã thanh toán</button>
+            <button className="btn payment-cancel-btn" disabled={isBeyondGrace} style={{ opacity: isBeyondGrace ? .55 : 1, cursor: isBeyondGrace ? "not-allowed" : "pointer" }} onClick={() => !isBeyondGrace && setCancelNoticeOrder(orderToShow)}>✕ Hủy</button>
+            <button className="btn payment-confirm-btn" disabled={isBeyondGrace} style={{ opacity: isBeyondGrace ? .55 : 1, cursor: isBeyondGrace ? "not-allowed" : "pointer" }} onClick={() => !isBeyondGrace && handleConfirmTransferred(orderToShow)}>✓ Đã thanh toán</button>
           </div>
         </>
       ) : <section className="card"><p className="muted">Chưa có đơn đang chờ thanh toán.</p></section>}
@@ -2864,14 +3098,44 @@ function groupOrdersByPhone(orders) {
   return Array.from(grouped.values()).sort((a, b) => Number(a.packed) - Number(b.packed));
 }
 
+// Phân trang dùng chung: có totalPages thì hiện dãy số (1 2 … N), không có thì chỉ hiện trang hiện tại.
+function Pager({ page, totalPages = 0, hasNext = false, loading = false, onPrev, onNext, onGo }) {
+  const known = totalPages > 0;
+  const items = [];
+  if (known) {
+    const wanted = new Set([1, totalPages, page - 1, page, page + 1]);
+    if (totalPages <= 7) for (let i = 1; i <= totalPages; i += 1) wanted.add(i);
+    const sorted = [...wanted].filter((n) => n >= 1 && n <= totalPages).sort((a, b) => a - b);
+    sorted.forEach((n, index) => {
+      if (index > 0 && n - sorted[index - 1] > 1) items.push({ gap: true, key: `gap-${n}` });
+      items.push({ n, key: `p-${n}` });
+    });
+  }
+  const atFirst = page <= 1 || loading;
+  const atLast = known ? page >= totalPages : !hasNext || loading;
+  return (
+    <nav className="pager" aria-label="Phân trang">
+      <button type="button" className="pager-btn pager-arrow" disabled={atFirst} onClick={onPrev} aria-label="Trang trước" title="Trang trước">‹</button>
+      {known ? (
+        items.map((item) => item.gap
+          ? <span key={item.key} className="pager-gap" aria-hidden="true">…</span>
+          : <button key={item.key} type="button" className={item.n === page ? "pager-btn pager-num active" : "pager-btn pager-num"} aria-current={item.n === page ? "page" : undefined} aria-label={`Trang ${item.n}`} disabled={loading} onClick={() => onGo && onGo(item.n)}>{item.n}</button>)
+      ) : (
+        <span className="pager-current">Trang <b>{page}</b></span>
+      )}
+      <button type="button" className="pager-btn pager-arrow" disabled={atLast} onClick={onNext} aria-label="Trang sau" title="Trang sau">›</button>
+    </nav>
+  );
+}
+
 function AdminTabBar({ adminScreen, setAdminScreen, activeCount, unpackedCount }) {
   return (
     <div className="admin-tabs" role="tablist" aria-label="Admin tabs">
       <button className={adminScreen === "main" ? "admin-tab active" : "admin-tab"} onClick={() => setAdminScreen("main")}>
-        Admin {activeCount > 0 ? `(${activeCount})` : ""}
+        <span className="admin-tab-ico" aria-hidden="true">⚙️</span>Admin{activeCount > 0 && <span className="admin-badge">{activeCount}</span>}
       </button>
       <button className={adminScreen === "packing" ? "admin-tab active" : "admin-tab"} onClick={() => setAdminScreen("packing")}>
-        Đóng hàng {unpackedCount > 0 ? `(${unpackedCount})` : ""}
+        <span className="admin-tab-ico" aria-hidden="true">📦</span>Đóng hàng{unpackedCount > 0 && <span className="admin-badge">{unpackedCount}</span>}
       </button>
     </div>
   );
@@ -2955,6 +3219,13 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
   const isPendingPayView = adminStatusFilter === "pending_pay";
   // Một bộ đếm chung chạy trên trình duyệt, không đụng tới Firebase.
   const [now, setNow] = useState(() => Date.now());
+  const [showConfirmPopup, setShowConfirmPopup] = useState(false);
+  useEffect(() => {
+    if (!showConfirmPopup) return undefined;
+    const onKey = (event) => { if (event.key === "Escape") setShowConfirmPopup(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [showConfirmPopup]);
   useEffect(() => {
     if (!isPendingPayView) return undefined;
     setNow(Date.now());
@@ -2984,7 +3255,12 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      <AdminTabBar adminScreen={adminScreen} setAdminScreen={setAdminScreen} activeCount={activeOrders.length} unpackedCount={unpackedCount} />
+      <div className="admin-tabs-row">
+        <AdminTabBar adminScreen={adminScreen} setAdminScreen={setAdminScreen} activeCount={activeOrders.length} unpackedCount={unpackedCount} />
+        {adminScreen === "main" && (
+          <button type="button" className="btn secondary admin-sync-btn" title="Quét lại toàn bộ sản phẩm và cập nhật stats/main" aria-label="Đồng bộ sản phẩm" onClick={rebuildProductStats}>Đồng bộ</button>
+        )}
+      </div>
 
       {adminScreen === "packing" ? (
         <PackingView packingOrders={packingOrders} onTogglePacked={handleTogglePackedByPhone} onRequestDeleteOrder={requestDeletePackingOrder} onRequestDeleteAll={requestDeleteAllPackingOrders} />
@@ -2998,57 +3274,58 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
       ) : (
         <>
           <div className="admin-stats-row">
-            <div className="admin-stat"><p className="admin-stat-label">Tổng sản phẩm</p><p className="admin-stat-value">{Number(productStats.totalProducts || 0)}</p></div>
-            <div className="admin-stat"><p className="admin-stat-label">Còn hàng</p><p className="admin-stat-value">{Number(productStats.availableProducts || 0)}</p></div>
-            <div className="admin-stat"><p className="admin-stat-label">Chờ xác nhận</p><p className="admin-stat-value">{activeOrders.length}</p></div>
-            <div className="admin-stat"><p className="admin-stat-label">Đã bán</p><p className="admin-stat-value">{Number(productStats.soldProducts || 0)}</p></div>
-            <div className="admin-stat-action">
-              <button className="btn secondary admin-sync-btn" title="Quét lại toàn bộ sản phẩm và cập nhật stats/main" onClick={rebuildProductStats}>Đồng bộ</button>
-            </div>
+            <div className="admin-stat"><span className="admin-stat-ico" aria-hidden="true">🗂️</span><p className="admin-stat-label">Tổng sản phẩm</p><p className="admin-stat-value">{Number(productStats.totalProducts || 0)}</p></div>
+            <div className="admin-stat"><span className="admin-stat-ico" aria-hidden="true">🛍️</span><p className="admin-stat-label">Còn hàng</p><p className="admin-stat-value">{Number(productStats.availableProducts || 0)}</p></div>
+            <div className="admin-stat"><span className="admin-stat-ico" aria-hidden="true">⏳</span><p className="admin-stat-label">Chờ xác nhận</p><p className="admin-stat-value">{activeOrders.length}</p></div>
+            <div className="admin-stat"><span className="admin-stat-ico" aria-hidden="true">✅</span><p className="admin-stat-label">Đã bán</p><p className="admin-stat-value">{Number(productStats.soldProducts || 0)}</p></div>
           </div>
 
-          <div className="admin-main-grid">
-            <section className="card" style={{ height: "fit-content" }}>
-              <div className="section-head">
-                <div>
-                  <h2 className="section-title">{productForm.editingId ? "Sửa sản phẩm" : "Thêm sản phẩm"}</h2>
-                  <p className="section-subtitle">ID chỉ nhập số, giá nhập 120 = 120.000đ.</p>
-                </div>
-              </div>
+          <section className="card admin-addbar">
+            <div className="admin-addbar-title">
+              <h2 className="section-title">{productForm.editingId ? "Sửa sản phẩm" : "Thêm sản phẩm"}</h2>
+              <p className="section-subtitle">
+                ID chỉ nhập số · giá nhập 120 = 120.000đ
+                {productForm.price && <b className="admin-addbar-preview"> → {money(Number(productForm.price || 0) * 1000)}</b>}
+              </p>
+            </div>
+            <form className="admin-addbar-form" onSubmit={handleAddProduct}>
+              <input className="input" value={productForm.idCode} onChange={(event) => setProductForm({ ...productForm, idCode: event.target.value.replace(/\D/g, "") })} placeholder="ID sản phẩm: 001" inputMode="numeric" />
+              <input className="input" value={productForm.price} onChange={(event) => setProductForm({ ...productForm, price: event.target.value.replace(/\D/g, "") })} placeholder="Giá: nhập 120 = 120.000đ" type="text" inputMode="numeric" />
               <div className="admin-compact-setting">
                 <label className="muted">Giữ đơn</label>
                 <input className="input" type="number" min="1" max="30" value={settings.paymentMinutes} onChange={(event) => handleUpdatePaymentMinutes(event.target.value)} />
                 <span className="muted">phút</span>
               </div>
-              <form onSubmit={handleAddProduct}>
-                <input className="input" value={productForm.idCode} onChange={(event) => setProductForm({ ...productForm, idCode: event.target.value.replace(/\D/g, "") })} placeholder="ID sản phẩm: 001" inputMode="numeric" />
-                <div style={{ height: 10 }} />
-                <input className="input" value={productForm.price} onChange={(event) => setProductForm({ ...productForm, price: event.target.value.replace(/\D/g, "") })} placeholder="Giá: nhập 120 = 120.000đ" type="text" inputMode="numeric" />
-                {productForm.price && <p className="muted" style={{ margin: "6px 0 0" }}>Giá hiển thị: <b>{money(Number(productForm.price || 0) * 1000)}</b></p>}
-                <button className="btn" style={{ width: "100%", marginTop: 10 }}>{productForm.editingId ? "Lưu chỉnh sửa" : "Thêm sản phẩm"}</button>
-                {productForm.editingId && <button type="button" className="btn secondary" style={{ width: "100%", marginTop: 8 }} onClick={cancelEditProduct}>Hủy sửa</button>}
-              </form>
-            </section>
+              <button className="btn">{productForm.editingId ? "Lưu" : "＋ Thêm"}</button>
+              {productForm.editingId && <button type="button" className="btn secondary" onClick={cancelEditProduct}>Hủy sửa</button>}
+            </form>
+          </section>
 
+          <button type="button" className={activeOrders.length > 0 ? "admin-fab has-orders" : "admin-fab"} title="Đơn đang chờ xác nhận" aria-label={`Đơn đang chờ xác nhận: ${activeOrders.length}`} onClick={() => setShowConfirmPopup(true)}>
+            <span aria-hidden="true">🔔</span>
+            <b className="admin-fab-badge">{activeOrders.length}</b>
+            <span className="admin-fab-tip">Đơn chờ xác nhận</span>
+          </button>
+
+          {showConfirmPopup && (
+            <div className="admin-popup-scrim" onClick={() => setShowConfirmPopup(false)}>
+              <div className="admin-popup" role="dialog" aria-modal="true" aria-label="Đơn cần xác nhận" onClick={(event) => event.stopPropagation()}>
+                <button type="button" className="admin-popup-x" title="Đóng" aria-label="Đóng" onClick={() => setShowConfirmPopup(false)}>✕</button>
+                <div className="admin-popup-scroll">
+                  <AdminConfirmOrdersView
+                    activeOrders={activeOrders}
+                    onBack={() => setShowConfirmPopup(false)}
+                    backLabel={null}
+                    handleConfirmPaid={handleConfirmPaid}
+                    handleCancelOrder={handleCancelOrder}
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="admin-main-grid">
             <div style={{ display: "grid", gap: 14 }}>
-              <section className="card admin-pending-summary-card">
-                <button className="admin-pending-summary" type="button" onClick={() => setAdminScreen("confirming")}>
-                  <div>
-                    <h2 className="section-title">Đơn đang chờ xác nhận</h2>
-                    <p className="section-subtitle">Bấm vào để xem chi tiết các đơn khách đã báo thanh toán.</p>
-                  </div>
-                  <div className="admin-pending-count">
-                    <b>{activeOrders.length}</b>
-                    <span>đơn</span>
-                  </div>
-                </button>
-                {activeOrders.length > 0 ? (
-                  <p className="muted" style={{ marginTop: 10 }}>Có {activeOrders.length} đơn cần kiểm tra chuyển khoản.</p>
-                ) : (
-                  <p className="empty-state" style={{ marginTop: 10 }}>Chưa có đơn đang chờ xác nhận.</p>
-                )}
-              </section>
-
               <section className="card">
                 <div className="between" style={{ marginBottom: 10 }}>
                   <h2 style={{ margin: 0 }}>Sản phẩm</h2>
@@ -3058,7 +3335,7 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
                 <div className="admin-filter-pills" role="group" aria-label="Lọc sản phẩm">
                   <button type="button" className={!isPendingPayView ? "filter-pill active" : "filter-pill"} onClick={() => setAdminStatusFilter("all")}>Tìm theo ID</button>
                   <button type="button" className={isPendingPayView ? "filter-pill active" : "filter-pill"} onClick={() => setAdminStatusFilter("pending_pay")}>
-                    ⏳ Chờ thanh toán{isPendingPayView && !productLoading ? ` (${adminVisibleProducts.length})` : ""}
+                    ⏳ Chờ thanh toán{isPendingPayView && !productLoading && adminVisibleProducts.length > 0 && <span className="admin-badge">{adminVisibleProducts.length}</span>}
                   </button>
                 </div>
                 <div className="admin-product-toolbar">
@@ -3069,18 +3346,14 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
                   {adminProductSearch && <button className="btn secondary small" onClick={() => setAdminProductSearch("")}>Xóa</button>}
                 </div>
                 {productLoading && <p className="muted">Đang tải sản phẩm...</p>}
-                <div className="grid-products">
+                <div className={isPendingPayView ? "grid-products pending-pay-grid" : "grid-products"}>
                   {pagedAdminProducts.map((product) => (
                     <AdminProductCard key={product.id} showHolder={isPendingPayView} now={now} holder={isPendingPayView ? holderByProductId.get(product.id) || null : null} product={product} handleEditProduct={handleEditProduct} handleSetProductStatus={handleSetProductStatus} handleDeleteProduct={handleDeleteProduct} />
                   ))}
                 </div>
                 {adminVisibleProducts.length === 0 && !productLoading && <p className="empty-state">{isPendingPayView ? (adminKeyword ? `Không có sản phẩm ID ${adminKeyword} đang chờ thanh toán.` : "Hiện không có sản phẩm nào đang chờ thanh toán.") : "Không tìm thấy sản phẩm phù hợp."}</p>}
                 {(productPage > 1 || productHasNextPage || productLoading) && (
-                  <div className="pagination">
-                    <button className="btn secondary small" disabled={productPage === 1 || productLoading} onClick={onProductPrevPage} aria-label="Trang trước">&lt;</button>
-                    <button className="btn small active-page" type="button">Trang {productPage}</button>
-                    <button className="btn secondary small" disabled={!productHasNextPage || productLoading} onClick={onProductNextPage} aria-label="Trang sau">&gt;</button>
-                  </div>
+                  <Pager page={productPage} hasNext={productHasNextPage} loading={productLoading} onPrev={onProductPrevPage} onNext={onProductNextPage} />
                 )}
               </section>
             </div>
@@ -3091,10 +3364,17 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
   );
 }
 
-function AdminConfirmOrdersView({ activeOrders, onBack, handleConfirmPaid, handleCancelOrder }) {
+function AdminConfirmOrdersView({ activeOrders, onBack, backLabel = "← Quay lại", handleConfirmPaid, handleCancelOrder }) {
   const [query, setQuery] = useState("");
+  const [cancelTarget, setCancelTarget] = useState(null);
   const keyword = query.trim();
   const numericKeyword = normalizeProductId(keyword);
+
+  function confirmCancel() {
+    const order = cancelTarget;
+    setCancelTarget(null);
+    if (order) handleCancelOrder(order);
+  }
 
   const visibleOrders = useMemo(() => {
     return activeOrders.filter((order) => {
@@ -3111,50 +3391,72 @@ function AdminConfirmOrdersView({ activeOrders, onBack, handleConfirmPaid, handl
   }, [activeOrders, keyword, numericKeyword]);
 
   return (
-    <section className="card">
-      <div className="section-head">
-        <div>
+    <section className="card cfm">
+      <div className="cfm-head">
+        <div className="cfm-bell" aria-hidden="true">🔔</div>
+        <div className="cfm-head-text">
           <h2 className="section-title">Đơn cần xác nhận</h2>
-          <p className="section-subtitle">Chi tiết các đơn khách đã bấm “Đã thanh toán”, dùng để đối chiếu chuyển khoản.</p>
+          <p className="section-subtitle">Các đơn khách đã bấm “Đã thanh toán” — đối chiếu chuyển khoản rồi xác nhận.</p>
         </div>
-        <button className="btn secondary small" onClick={onBack}>← Quay lại</button>
+        {backLabel !== null && <button className="btn secondary small cfm-close" onClick={onBack}>{backLabel}</button>}
       </div>
 
       <div className="admin-confirm-toolbar">
         <div className="search-box">
           <SearchIcon />
-<input
-    className="input search-input"
-    value={query}
-    onChange={(event) => setQuery(event.target.value)}
-    placeholder="Nhập chính xác ID hoặc tên người mua..."
-/>
+          <input
+            className="input search-input"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Nhập chính xác ID hoặc tên người mua..."
+          />
         </div>
         {query && <button className="btn secondary small" onClick={() => setQuery("")}>Xóa</button>}
-        <span className="status waiting">{visibleOrders.length}/{activeOrders.length} đơn</span>
+        <span className="status waiting">⏳ {visibleOrders.length}/{activeOrders.length} đơn</span>
       </div>
 
       {visibleOrders.length === 0 ? (
-        <p className="empty-state">Không có đơn chờ xác nhận phù hợp.</p>
+        <div className="cfm-empty"><span aria-hidden="true">🎉</span>Không có đơn chờ xác nhận phù hợp.</div>
       ) : (
         visibleOrders.map((order) => (
-          <article key={order.id} className="admin-confirm-card">
-            <div className="admin-confirm-grid">
-              <div>
-                <h3 style={{ margin: "0 0 6px", fontSize: 18 }}>ID sản phẩm: {order.productCode}</h3>
-                <p className="muted">IG: <b>{order.buyerIg || "-"}</b> · Họ tên: <b>{order.buyerFullName || "-"}</b></p>
-                <p className="muted">SĐT: <b>{order.buyerPhone || "-"}</b></p>
-                <p className="muted">Nội dung CK: <b>{createTransferContent(order)}</b></p>
-                <p className="muted">Địa chỉ: {order.buyerFullAddress || order.buyerOldAddress || [order.buyerAddress, order.buyerWard, order.buyerDistrict, order.buyerProvince].filter(Boolean).join(", ") || "-"}</p>
-                <p style={{ margin: "8px 0 0", fontSize: 18 }}><b>{money(order.amount)}</b></p>
-              </div>
-              <div className="admin-confirm-actions">
-                <button className="btn danger small" onClick={() => handleCancelOrder(order)}>Hủy</button>
-                <button className="btn success small" onClick={() => handleConfirmPaid(order)}>Đã nhận tiền</button>
+          <article key={order.id} className="admin-confirm-card cfm-card">
+            <div className="cfm-id" aria-label={`ID sản phẩm ${order.productCode}`}>
+              <small>ID</small>
+              <b>{order.productCode}</b>
+            </div>
+            <div className="cfm-body">
+              <div className="cfm-line"><span className="cfm-ico" aria-hidden="true">📸</span><b>{order.buyerIg || "-"}</b></div>
+              <div className="cfm-line"><span className="cfm-ico" aria-hidden="true">📞</span><b>{order.buyerPhone || "-"}</b></div>
+              {Number(order.shippingFee || 0) > 0 ? (
+                <span className="cfm-ship has">🚚 Có phí ship · {money(order.shippingFee)}</span>
+              ) : (
+                <span className="cfm-ship none">📦 Không có phí ship</span>
+              )}
+            </div>
+            <div className="cfm-side">
+              <span className="cfm-amount">{money(order.amount)}</span>
+              <div className="cfm-actions">
+                <button className="btn danger small" title="Hủy đơn" onClick={() => setCancelTarget(order)}>✕ Hủy</button>
+                <button className="btn success small" onClick={() => handleConfirmPaid(order)}>✓ Đã nhận tiền</button>
               </div>
             </div>
           </article>
         ))
+      )}
+
+      {cancelTarget && createPortal(
+        <div className="cfm-dialog-scrim" onClick={() => setCancelTarget(null)}>
+          <div className="cfm-dialog" role="alertdialog" aria-modal="true" aria-label="Xác nhận hủy đơn" onClick={(event) => event.stopPropagation()}>
+            <div className="cfm-dialog-ico" aria-hidden="true">⚠️</div>
+            <h3>Hủy đơn này?</h3>
+            <p>Đơn của <b>{cancelTarget.buyerIg || cancelTarget.buyerPhone || "khách"}</b> cho sản phẩm <b>#{cancelTarget.productCode}</b> ({money(cancelTarget.amount)}) sẽ bị hủy và sản phẩm được mở bán lại.</p>
+            <div className="cfm-dialog-actions">
+              <button type="button" className="btn secondary" autoFocus onClick={() => setCancelTarget(null)}>Không, giữ đơn</button>
+              <button type="button" className="btn danger" onClick={confirmCancel}>✕ Hủy đơn</button>
+            </div>
+          </div>
+        </div>,
+        document.body
       )}
     </section>
   );
@@ -3481,15 +3783,13 @@ const visiblePackingOrders = useMemo(() => {
             </div>
 
             {packingTotalPages > 1 && (
-              <div className="pagination">
-                <button className="btn secondary small" disabled={packingPage === 1} onClick={() => setPackingPage((page) => Math.max(1, page - 1))}>
-                  Trang trước
-                </button>
-                <span className="muted" style={{ fontWeight: 850 }}>Trang {packingPage}/{packingTotalPages}</span>
-                <button className="btn secondary small" disabled={packingPage === packingTotalPages} onClick={() => setPackingPage((page) => Math.min(packingTotalPages, page + 1))}>
-                  Trang sau
-                </button>
-              </div>
+              <Pager
+                page={packingPage}
+                totalPages={packingTotalPages}
+                onPrev={() => setPackingPage((page) => Math.max(1, page - 1))}
+                onNext={() => setPackingPage((page) => Math.min(packingTotalPages, page + 1))}
+                onGo={(page) => setPackingPage(page)}
+              />
             )}
           </>
         )}
