@@ -2087,7 +2087,8 @@ async function confirmDeleteAdminProducts() {
         .admin-mode .admin-main-grid { grid-template-columns:1fr; }
 
         /* ===== Trang khách: đồng bộ phong cách với trang admin ===== */
-        .shop-head { display:flex !important; align-items:center; gap:12px; }
+        .shop-head { display:flex !important; align-items:center; justify-content:flex-start !important; gap:12px; }
+        .shop-head > div:not(.shop-head-ico) { flex:1 1 auto; min-width:0; text-align:left; }
         .shop-head-ico, .cust-title-ico { flex:none; width:42px; height:42px; border-radius:14px; display:grid; place-items:center; font-size:20px; background:#e6f6f8; }
         .shop-head .section-title { margin:0; }
         .shop-head .section-subtitle { margin:2px 0 0; }
