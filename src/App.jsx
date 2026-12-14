@@ -1812,9 +1812,10 @@ async function confirmDeleteAdminProducts() {
         .packing-list > .pk-card.packed { border-left-color:#16a34a !important; background:#f7fdf9; }
         .packing-list > .pk-card.packed .pk-ship, .packing-list > .pk-card.packed .pk-chip { opacity:.8; }
         .pk-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
-        .pk-ig { display:flex; align-items:center; gap:10px; min-width:0; }
+        .pk-head > .status { flex:none; }
+        .pk-ig { display:flex; align-items:center; gap:10px; min-width:0; flex:1 1 auto; }
         .pk-avatar { flex:0 0 38px; height:38px; border-radius:50%; background:linear-gradient(135deg,#22bed6,#0e7490); color:#fff; display:grid; place-items:center; font-weight:800; font-size:17px; }
-        .pk-ig-name { display:block; font-size:16px; font-weight:800; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:170px; }
+        .pk-ig-name { display:block; font-size:16px; font-weight:800; white-space:normal; overflow-wrap:anywhere; word-break:break-word; line-height:1.25; max-width:none; }
         .pk-count { display:block; font-size:12px; color:var(--muted); }
         .pk-ship { background:#f6fafb; border:1px solid var(--line); border-radius:14px; padding:10px 12px; display:grid; gap:4px; }
         .pk-ship p { margin:0; }
