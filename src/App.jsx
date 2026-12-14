@@ -2164,6 +2164,66 @@ async function confirmDeleteAdminProducts() {
         .payment-confirm-btn { background:linear-gradient(135deg,#0e7490,#14b8a6) !important; color:#fff !important; box-shadow:0 10px 20px -8px rgba(14,116,144,.7) !important; }
         .payment-cancel-btn { background:#fff1f2; color:#be123c; border:1px solid #fecdd3; }
 
+        /* ===== Responsive máy tính ===== */
+        @media (min-width:1000px) {
+          .shell { max-width:1240px; padding-left:8px; padding-right:8px; }
+          .header-photo { min-height:190px; border-radius:30px; }
+          .header-photo .shop-title { font-size:28px; }
+          .header-photo .logo { width:64px; height:64px; border-radius:20px; font-size:21px; }
+          .header-photo .title { gap:16px; }
+          .header-photo > .between { padding:0 14px; }
+          /* Trang khách: 2 cột (thông tin | tìm sản phẩm) */
+          .shop-view { grid-template-columns:minmax(380px,440px) minmax(0,1fr); column-gap:22px; align-items:start; }
+          .shop-view > .continue-payment-box { grid-column:1 / -1; grid-row:1; }
+          .shop-view > .shop-search-card { grid-column:2; grid-row:2 / span 2; min-height:420px; padding:24px; }
+          .shop-view > .shop-tabs { grid-column:1; grid-row:2; margin-bottom:0; }
+          .shop-view > .shop-tab-panel { grid-column:1; grid-row:3; }
+          .shop-view .shop-search-card .search-input { min-height:60px; font-size:19px; }
+          .shop-view .grid-products { grid-template-columns:repeat(auto-fill, minmax(190px, 240px)); justify-content:start; gap:16px; }
+          .shop-view .shop-steps { grid-template-columns:repeat(3, minmax(0,1fr)); gap:12px; margin-top:8px; }
+          .shop-view .shop-steps li { flex-direction:column; align-items:flex-start; height:100%; }
+          .shop-view .shop-steps li.clickable { padding:0; }
+          .shop-view .shop-step-btn { flex-direction:column; align-items:flex-start; height:100%; padding:16px; }
+          .shop-view .shop-step-btn > i { display:none; }
+          .shop-view .shop-steps li > span, .shop-view .shop-step-btn > span { margin-bottom:4px; flex:none; width:34px; height:34px; }
+          .shop-view .shop-step-btn > div, .shop-view .shop-steps li > div { flex:none; width:100%; }
+          .shop-view .shop-steps li:not(.clickable) { padding:16px; }
+          /* Thanh toán: căn giữa, 2 cột rộng hơn */
+          .pay-page { max-width:1040px; margin:0 auto; width:100%; }
+          .pay-page .payment-layout { grid-template-columns:minmax(0,1fr) minmax(320px,420px); gap:20px; }
+          .payment-top-actions { max-width:520px; margin-left:auto; margin-right:auto; }
+          .payment-back-row, .payment-alert-header { max-width:1040px; margin-left:auto; margin-right:auto; }
+          /* Admin */
+          .admin-mode .admin-stats-row { grid-template-columns:repeat(4, minmax(0,1fr)); gap:12px; }
+          .admin-mode .grid-products { grid-template-columns:repeat(auto-fill, minmax(170px, 1fr)); gap:14px; }
+          .admin-mode .pending-pay-grid { grid-template-columns:repeat(auto-fill, minmax(230px, 1fr)); }
+          .packing-list { grid-template-columns:repeat(2, minmax(0,1fr)); gap:16px; align-items:start; }
+        }
+        @media (min-width:1000px) {
+          .packing-list > .pk-card { padding:22px !important; gap:16px; border-radius:24px; }
+          .pk-avatar { flex:0 0 52px; height:52px; font-size:22px; }
+          .pk-ig { gap:14px; }
+          .pk-ig-name { font-size:21px; }
+          .pk-count { font-size:14px; }
+          .pk-head .status { font-size:14px; padding:7px 14px; }
+          .pk-ship { padding:16px 18px; gap:7px; border-radius:18px; }
+          .pk-name { font-size:20px; }
+          .pk-phone { font-size:19px; }
+          .pk-addr { font-size:16px; }
+          .pk-copy-icon { width:38px; height:38px; font-size:18px; }
+          .pk-items-title { font-size:13px; }
+          .pk-chip { min-width:92px; padding:9px 16px; border-radius:16px; }
+          .pk-chip b { font-size:32px; }
+          .pk-chip small { font-size:13.5px; }
+          .pk-total { font-size:16px; padding-top:14px; }
+          .pk-total b { font-size:25px; }
+          .pk-action { min-height:56px; font-size:17px; border-radius:16px; }
+        }
+        @media (min-width:1700px) {
+          .packing-list { grid-template-columns:repeat(3, minmax(0,1fr)); }
+          .shell { max-width:1400px; }
+        }
+
         /* Phân trang */
         .pager { display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap; margin:16px auto 4px; padding:6px; width:fit-content; max-width:100%; background:#fff; border:1px solid var(--line); border-radius:999px; box-shadow:var(--shadow-sm); }
         .pager-btn { min-width:38px; height:38px; padding:0 8px; border:0; border-radius:999px; background:transparent; color:var(--brand-600); font-weight:700; font-size:14px; cursor:pointer; display:inline-grid; place-items:center; transition:background .15s, transform .15s, box-shadow .15s; font-family:inherit; }
@@ -2283,7 +2343,46 @@ async function confirmDeleteAdminProducts() {
 
         @media (max-width: 1000px) { .admin-addbar { grid-template-columns:1fr; } .admin-addbar-form { grid-template-columns:1fr 1fr; } .admin-addbar-form .admin-compact-setting, .admin-addbar-form .btn { grid-column:auto; } }
         @media (max-width: 520px) { .admin-fab { right:14px; bottom:14px; width:54px; height:54px; } .admin-fab-tip { display:none; } }
-      `}</style>
+              @media (min-width:1000px) {
+          .admin-mode .grid-products { grid-template-columns:repeat(auto-fill, minmax(240px, 280px)); justify-content:start; gap:18px; }
+          .admin-mode .grid-products .admin-product-card { padding:18px 16px 14px; gap:12px; border-radius:22px; }
+          .admin-mode .grid-products .admin-product-card .product-main { gap:10px; }
+          .admin-mode .grid-products .admin-product-card .product-code { font-size:44px; padding:14px 10px; border-radius:18px; }
+          .admin-mode .grid-products .admin-product-card .product-price-status { gap:8px; }
+          .admin-mode .grid-products .admin-product-card .product-price-status b { font-size:21px; }
+          .admin-mode .grid-products .admin-product-card .status { font-size:13.5px; padding:5px 14px; }
+          .admin-mode .grid-products .admin-product-card .admin-actions { padding-top:12px; gap:10px; }
+          .admin-mode .grid-products .admin-product-card .icon-btn { width:46px; height:46px; min-width:46px; font-size:19px; border-radius:14px; }
+          .admin-mode .pending-pay-grid { grid-template-columns:repeat(auto-fill, minmax(280px, 1fr)); }
+          .admin-mode .pending-pay-grid .admin-product-card .product-code { font-size:34px; padding:10px; }
+          .admin-mode .pending-pay-grid .admin-product-card .product-price-status b { font-size:19px; }
+          .admin-mode .pending-pay-grid .admin-product-card .holder-box, .admin-mode .pending-pay-grid .admin-product-card .holder-box p { font-size:14px; padding:10px 12px; }
+          .admin-mode .pending-pay-grid .admin-product-card .holder-count { font-size:15px; }
+        }
+                @media (min-width:1000px) {
+          .admin-popup { width:min(1040px, 100%); }
+          .admin-popup-scroll { max-height:calc(100vh - 48px); }
+          .admin-popup-scroll > .card { padding:30px; }
+          .admin-popup .cfm-head { gap:16px; margin-bottom:20px; padding-right:56px; }
+          .admin-popup .cfm-bell { width:62px; height:62px; border-radius:20px; font-size:30px; }
+          .admin-popup .cfm-head-text .section-title { font-size:26px; }
+          .admin-popup .cfm-head-text .section-subtitle { font-size:16px; }
+          .admin-popup-x { top:20px; right:20px; width:44px; height:44px; font-size:20px; }
+          .admin-popup .cfm-card { grid-template-columns:auto 1fr auto; gap:22px; padding:18px 22px; border-radius:22px; }
+          .admin-popup .cfm-id { width:104px; height:104px; border-radius:28px; }
+          .admin-popup .cfm-id small { font-size:13px; }
+          .admin-popup .cfm-id b { font-size:44px; }
+          .admin-popup .cfm-body { gap:10px; }
+          .admin-popup .cfm-line { font-size:19px; gap:12px; }
+          .admin-popup .cfm-ico { width:36px; height:36px; font-size:18px; border-radius:11px; }
+          .admin-popup .cfm-ship { font-size:15px; padding:6px 14px; }
+          .admin-popup .cfm-side { gap:12px; }
+          .admin-popup .cfm-amount { font-size:30px; }
+          .admin-popup .cfm-actions { gap:10px; }
+          .admin-popup .cfm-actions .btn { min-height:48px; padding:0 22px; font-size:16px; border-radius:14px; }
+          .cfm-dialog { width:min(460px, 100%); padding:30px 28px 24px; }
+        }
+        `}</style>
 
       {toast && <div className="toast">{toast}</div>}
       {deleteTarget && (
