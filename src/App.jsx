@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { collection, doc, getDocs, increment, onSnapshot,limit, orderBy, query, runTransaction, setDoc, updateDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
 import * as XLSX from "xlsx";
+import { parseTrackingRows } from "./utils/trackingParse.js";
 
 const BANK_CONFIG = Object.freeze({
   id: "MB",
@@ -134,6 +135,15 @@ function countdown(totalSeconds) {
   const minutes = String(Math.floor(safeTotal / 60)).padStart(2, "0");
   const seconds = String(safeTotal % 60).padStart(2, "0");
   return `${minutes}:${seconds}`;
+}
+
+function normalizeSheetPhone(value) {
+  let digits = String(value ?? "").replace(/[^\d+]/g, "");
+  if (digits.startsWith("+84")) digits = "0" + digits.slice(3);
+  else if (digits.startsWith("84") && digits.length >= 11) digits = "0" + digits.slice(2);
+  digits = digits.replace(/\D/g, "");
+  if (digits.length === 9) digits = "0" + digits; // Excel làm mất số 0 đầu
+  return digits;
 }
 
 function normalizePhone(phone) {
@@ -1434,6 +1444,34 @@ async function confirmDeleteAdminProducts() {
     }
   }
 
+  async function handleSaveTrackingCodes(entries) {
+    const codeByPhone = new Map();
+    entries.forEach(({ phone, code }) => {
+      const p = normalizeSheetPhone(phone);
+      const c = String(code ?? "").trim();
+      if (p && c) codeByPhone.set(p, c);
+    });
+    const targets = orders.filter((order) => order.status === "paid" && codeByPhone.has(normalizeSheetPhone(order.buyerPhone)));
+    const matchedPhones = new Set(targets.map((order) => normalizeSheetPhone(order.buyerPhone)));
+    const notFound = [...codeByPhone.keys()].filter((p) => !matchedPhones.has(p));
+    try {
+      const now = Date.now();
+      for (let i = 0; i < targets.length; i += 400) {
+        const batch = writeBatch(db);
+        targets.slice(i, i + 400).forEach((order) => {
+          batch.update(doc(db, "orders", order.id), { trackingCode: codeByPhone.get(normalizeSheetPhone(order.buyerPhone)), updatedAt: now });
+        });
+        await batch.commit();
+      }
+      const ids = new Map(targets.map((order) => [order.id, codeByPhone.get(normalizeSheetPhone(order.buyerPhone))]));
+      setOrders((current) => current.map((item) => ids.has(item.id) ? { ...item, trackingCode: ids.get(item.id), updatedAt: now } : item));
+      return { updated: matchedPhones.size, notFound, total: codeByPhone.size };
+    } catch (error) {
+      console.error("Lỗi lưu mã vận chuyển:", error);
+      return { updated: 0, notFound, total: codeByPhone.size, error: true };
+    }
+  }
+
   function requestDeletePackingOrder(order) {
     setPackingDeleteTarget({ type: "single", orders: [order] });
   }
@@ -2311,7 +2349,7 @@ async function confirmDeleteAdminProducts() {
         @media (max-width:520px) {
           .admin-mode .packing-toolbar { flex-wrap:wrap !important; overflow:visible !important; }
           .admin-mode .packing-toolbar .filter-pill { flex:1 1 auto !important; text-align:center; }
-          .admin-mode .packing-toolbar-icon { flex:1 1 calc(50% - 4px) !important; width:auto !important; height:38px !important; margin-left:0 !important; }
+          .admin-mode .packing-toolbar-icon { flex:1 1 calc(33.333% - 6px) !important; width:auto !important; height:38px !important; margin-left:0 !important; }
         }
         @media (max-width:520px) {
           .admin-mode .admin-tabs-row { gap:8px; }
@@ -2381,6 +2419,46 @@ async function confirmDeleteAdminProducts() {
           .admin-popup .cfm-actions { gap:10px; }
           .admin-popup .cfm-actions .btn { min-height:48px; padding:0 22px; font-size:16px; border-radius:14px; }
           .cfm-dialog { width:min(460px, 100%); padding:30px 28px 24px; }
+        }
+                /* ===== Mã vận chuyển ===== */
+        .pk-track-icon { background:linear-gradient(135deg,#fde7b0,#fbbf24) !important; border:1px solid #f6c453 !important; color:#92580a; }
+        .pk-track-icon:hover { filter:brightness(.97); }
+        .pk-track-btn { width:100%; min-height:48px; border-radius:14px; font-weight:800; font-size:15px; background:linear-gradient(135deg,#d97706,#fbbf24); color:#fff; box-shadow:0 10px 20px -10px rgba(217,119,6,.8); }
+        .trk-code { display:flex; align-items:center; gap:10px; padding:8px 10px; border-radius:14px; background:#fff8e6; border:1px solid #fde7b0; min-width:0; }
+        .trk-code-ico { flex:none; width:32px; height:32px; border-radius:10px; display:grid; place-items:center; background:#fde7b0; font-size:16px; }
+        .trk-code-text { flex:1; min-width:0; display:grid; line-height:1.25; }
+        .trk-code-text small { font-size:11px; color:#92580a; font-weight:600; }
+        .trk-code-text b { font-size:15px; color:var(--ink); word-break:break-all; letter-spacing:.3px; }
+        .trk-code-copy { flex:none; border:1px solid #fde7b0; background:#fff; color:#b45309; border-radius:10px; padding:6px 10px; font-weight:700; font-size:12.5px; cursor:pointer; }
+        .customer-order-section > .trk-code, .customer-order-section > .trk-pending { margin:2px 0 10px; }
+        .trk-pending { display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:14px; background:#f1f5f9; border:1px dashed #cbd5e1; }
+        .trk-pending-ico { flex:none; width:32px; height:32px; border-radius:10px; display:grid; place-items:center; background:#e2e8f0; font-size:16px; }
+        .trk-pending p { margin:0; font-size:13px; line-height:1.45; color:#475569; font-weight:600; }
+        .trk-scrim { z-index:210; }
+        .trk-dialog { position:relative; width:min(480px,100%); max-height:calc(100vh - 32px); overflow:auto; background:#fff; border-radius:24px; padding:22px 20px 20px; box-shadow:0 40px 80px -20px rgba(15,42,53,.6); animation:adminPopIn .2s ease; display:grid; gap:14px; }
+        .trk-x { position:absolute; top:14px; right:14px; width:34px; height:34px; border-radius:50%; border:1px solid #ffd5db; background:#fff1f3; color:#e11d48; font-weight:800; cursor:pointer; }
+        .trk-head { display:flex; align-items:center; gap:12px; padding-right:40px; }
+        .trk-head-ico { flex:none; width:46px; height:46px; border-radius:15px; display:grid; place-items:center; font-size:22px; background:linear-gradient(135deg,#fde7b0,#fbbf24); }
+        .trk-head h2 { margin:0; font-size:19px; }
+        .trk-head p { margin:2px 0 0; font-size:12.5px; color:var(--muted); }
+        .trk-section { display:grid; gap:8px; padding:12px; border:1px solid var(--line); border-radius:18px; background:#f8fbfc; }
+        .trk-label { font-size:14px; }
+        .trk-hint { margin:0; font-size:12.5px; color:var(--muted); line-height:1.45; }
+        .trk-fields { display:grid; gap:8px; }
+        .trk-add, .trk-upload { min-height:46px; border-radius:14px; font-weight:800; background:linear-gradient(135deg,#0e7490,#14b8a6); color:#fff; display:inline-flex; align-items:center; justify-content:center; cursor:pointer; }
+        .trk-upload.disabled { opacity:.55; cursor:not-allowed; }
+        .trk-file-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+        .trk-template { min-height:46px; border-radius:14px; font-weight:700; }
+        .trk-result { white-space:pre-line; padding:10px 12px; border-radius:14px; font-size:13.5px; line-height:1.5; font-weight:600; }
+        .trk-result.ok { background:#d9f7ec; color:#047857; }
+        .trk-result.warn { background:#fff8e6; color:#92580a; }
+        .trk-result.error { background:#fff1f3; color:#be123c; }
+        @media (min-width:1000px) {
+          .pk-track-btn { width:auto; justify-self:start; padding:0 22px; }
+          .trk-dialog { width:min(560px,100%); padding:28px 26px 24px; }
+          .trk-fields { grid-template-columns:1fr 1fr auto; }
+          .trk-code-text b { font-size:18px; }
+          .trk-code { padding:12px 14px; }
         }
         `}</style>
 
@@ -2588,6 +2666,7 @@ async function confirmDeleteAdminProducts() {
             adminScreen={adminScreen}
             setAdminScreen={setAdminScreen}
             handleTogglePackedByPhone={handleTogglePackedByPhone}
+            handleSaveTrackingCodes={handleSaveTrackingCodes}
             requestDeletePackingOrder={requestDeletePackingOrder}
             requestDeleteAllPackingOrders={requestDeleteAllPackingOrders}
             requestDeleteAdminProducts={requestDeleteAdminProducts}
@@ -3025,6 +3104,16 @@ function ShopView({ buyerIg, setBuyerIg, buyerFullName, setBuyerFullName, buyerP
                     <b>✅ Đơn đã chốt</b>
                     <span className="customer-order-count">{closedOrders.length} đơn</span>
                   </div>
+                  {closedOrders.some((order) => order.trackingCode) ? (
+                    <TrackingCode code={closedOrders.find((order) => order.trackingCode).trackingCode} />
+                  ) : closedOrders.length > 0 && (
+                    <div className="trk-pending">
+                      <span className="trk-pending-ico" aria-hidden="true">{closedOrders.every((order) => order.packed) ? "📦" : "🕒"}</span>
+                      <p>{closedOrders.every((order) => order.packed)
+                        ? "Shop đã đóng hàng, đang chờ mã vận chuyển. Mã sẽ hiện ở đây khi có."
+                        : "Shop chưa đóng hàng nên chưa có mã vận chuyển. Mã sẽ hiện ở đây khi shop gửi hàng."}</p>
+                    </div>
+                  )}
                   {closedOrders.length ? (
                     closedOrders.map((order) => (
                       <div key={order.id} className="customer-order-item">
@@ -3184,6 +3273,7 @@ function groupOrdersByPhone(orders) {
         totalAmount: 0,
         totalShippingFee: 0,
         packed: true,
+        trackingCode: "",
       };
 
       current.buyerIg = current.buyerIg || order.buyerIg || "";
@@ -3193,6 +3283,7 @@ function groupOrdersByPhone(orders) {
       current.totalAmount += Number(order.amount || 0);
       current.totalShippingFee += Number(order.shippingFee || 0);
       current.packed = current.packed && Boolean(order.packed);
+      current.trackingCode = current.trackingCode || String(order.trackingCode || "").trim();
       grouped.set(phone, current);
     });
 
@@ -3298,7 +3389,7 @@ function AdminProductCard({ product, handleEditProduct, handleSetProductStatus, 
   );
 }
 
-function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrders = [], activeOrders, closedOrders, showAdminClosedOrders, setShowAdminClosedOrders, productForm, setProductForm, handleAddProduct, handleDeleteProduct, handleEditProduct, cancelEditProduct, handleSetProductStatus, handleConfirmPaid, handleCancelOrder, settings, handleUpdatePaymentMinutes, adminProductSearch, setAdminProductSearch, adminStatusFilter, setAdminStatusFilter, productPage = 1, productHasNextPage = false, productLoading = false, onProductPrevPage, onProductNextPage, adminScreen, setAdminScreen, handleTogglePackedByPhone, requestDeletePackingOrder, requestDeleteAllPackingOrders, requestDeleteAdminProducts, productStats = emptyProductStats(), rebuildProductStats }) {
+function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrders = [], activeOrders, closedOrders, showAdminClosedOrders, setShowAdminClosedOrders, productForm, setProductForm, handleAddProduct, handleDeleteProduct, handleEditProduct, cancelEditProduct, handleSetProductStatus, handleConfirmPaid, handleCancelOrder, settings, handleUpdatePaymentMinutes, adminProductSearch, setAdminProductSearch, adminStatusFilter, setAdminStatusFilter, productPage = 1, productHasNextPage = false, productLoading = false, onProductPrevPage, onProductNextPage, adminScreen, setAdminScreen, handleTogglePackedByPhone, requestDeletePackingOrder, requestDeleteAllPackingOrders, handleSaveTrackingCodes, requestDeleteAdminProducts, productStats = emptyProductStats(), rebuildProductStats }) {
   const adminKeyword = normalizeProductId(adminProductSearch);
   const packingOrders = useMemo(() => groupOrdersByPhone(closedOrders), [closedOrders]);
   const unpackedCount = packingOrders.filter((group) => !group.packed).length;
@@ -3364,7 +3455,7 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
       </div>
 
       {adminScreen === "packing" ? (
-        <PackingView packingOrders={packingOrders} onTogglePacked={handleTogglePackedByPhone} onRequestDeleteOrder={requestDeletePackingOrder} onRequestDeleteAll={requestDeleteAllPackingOrders} />
+        <PackingView packingOrders={packingOrders} onTogglePacked={handleTogglePackedByPhone} onRequestDeleteOrder={requestDeletePackingOrder} onRequestDeleteAll={requestDeleteAllPackingOrders} onSaveTrackingCodes={handleSaveTrackingCodes} />
       ) : adminScreen === "confirming" ? (
         <AdminConfirmOrdersView
           activeOrders={activeOrders}
@@ -3672,7 +3763,123 @@ async function downloadShippingExcel(groups) {
   return true;
 }
 
-function PackingView({ packingOrders, onTogglePacked, onRequestDeleteOrder, onRequestDeleteAll }) {
+function TrackingCode({ code }) {
+  const [copied, setCopied] = useState(false);
+  async function handleCopy() {
+    if (await copyText(code)) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    }
+  }
+  return (
+    <span className="trk-code">
+      <span className="trk-code-ico" aria-hidden="true">🚚</span>
+      <span className="trk-code-text"><small>Mã vận chuyển</small><b>{code}</b></span>
+      <button type="button" className="trk-code-copy" onClick={handleCopy}>{copied ? "✓ Copied" : "Copy"}</button>
+    </span>
+  );
+}
+
+function TrackingModal({ onClose, onSave }) {
+  const [phone, setPhone] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(null);
+
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  function showResult(res, extra = "") {
+    if (res.error) return setResult({ type: "error", text: "Không lưu được, thử lại nhé." });
+    const lines = [];
+    if (res.updated) lines.push(`✓ Đã gán mã vận chuyển cho ${res.updated} khách.${extra}`);
+    if (res.notFound.length) lines.push(`Không thấy đơn đã thanh toán của ${res.notFound.length} SĐT: ${res.notFound.slice(0, 8).join(", ")}${res.notFound.length > 8 ? "…" : ""}`);
+    if (!lines.length) lines.push("Không có dòng hợp lệ để lưu.");
+    setResult({ type: res.updated ? (res.notFound.length ? "warn" : "ok") : "error", text: lines.join("\n") });
+  }
+
+  async function handleAdd(event) {
+    event.preventDefault();
+    if (!phone.trim() || !code.trim()) return setResult({ type: "error", text: "Nhập đủ số điện thoại và mã vận chuyển." });
+    setBusy(true);
+    const res = await onSave([{ phone, code }]);
+    setBusy(false);
+    showResult(res);
+    if (res.updated) { setPhone(""); setCode(""); }
+  }
+
+  async function handleFile(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setBusy(true);
+    try {
+      const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const sheet = workbook.Sheets[workbook.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" });
+      const entries = parseTrackingRows(rows);
+      if (!entries.length) {
+        setResult({ type: "error", text: "Không đọc được dòng nào. File cần có mã vận đơn (cột A) và số điện thoại (cột N), hoặc 2 cột Số điện thoại, Mã vận chuyển." });
+      } else {
+        const res = await onSave(entries);
+        showResult(res, ` (đọc ${entries.length} dòng)`);
+      }
+    } catch (error) {
+      console.error("Lỗi đọc file mã vận chuyển:", error);
+      setResult({ type: "error", text: "Không đọc được file. Hãy dùng file .xlsx, .xls hoặc .csv." });
+    }
+    setBusy(false);
+  }
+
+  function handleTemplate() {
+    const sheet = XLSX.utils.aoa_to_sheet([["Số điện thoại", "Mã vận chuyển"], ["0901234567", "SPXVN0123456789"], ["0912345678", "GHN9XYZ12345"]]);
+    sheet["!cols"] = [{ wch: 18 }, { wch: 26 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, sheet, "Mã vận chuyển");
+    XLSX.writeFile(wb, "mau-ma-van-chuyen.xlsx");
+  }
+
+  return createPortal(
+    <div className="cfm-dialog-scrim trk-scrim" onClick={onClose} role="presentation">
+      <div className="trk-dialog" role="dialog" aria-modal="true" aria-labelledby="trk-title" onClick={(event) => event.stopPropagation()}>
+        <button type="button" className="trk-x" onClick={onClose} aria-label="Đóng">✕</button>
+        <div className="trk-head">
+          <span className="trk-head-ico" aria-hidden="true">🚚</span>
+          <div><h2 id="trk-title">Mã vận chuyển</h2><p>Khách sẽ thấy mã này ở mục “Đơn của bạn”.</p></div>
+        </div>
+
+        <form className="trk-section" onSubmit={handleAdd}>
+          <b className="trk-label">✍️ Nhập tay</b>
+          <div className="trk-fields">
+            <input className="input" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="Số điện thoại khách" inputMode="tel" />
+            <input className="input" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Mã vận chuyển" />
+            <button className="btn trk-add" type="submit" disabled={busy}>＋ Thêm</button>
+          </div>
+        </form>
+
+        <div className="trk-section">
+          <b className="trk-label">📄 Tải file Excel</b>
+          <div className="trk-file-row">
+            <label className={busy ? "btn trk-upload disabled" : "btn trk-upload"}>
+              ⬆ Chọn file Excel
+              <input type="file" accept=".xlsx,.xls,.csv" onChange={handleFile} disabled={busy} hidden />
+            </label>
+            <button type="button" className="btn secondary trk-template" onClick={handleTemplate}>⬇ Tải file mẫu</button>
+          </div>
+        </div>
+
+        {result && <div className={`trk-result ${result.type}`}>{result.text}</div>}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function PackingView({ packingOrders, onTogglePacked, onRequestDeleteOrder, onRequestDeleteAll, onSaveTrackingCodes }) {
+  const [showTracking, setShowTracking] = useState(false);
   const [query, setQuery] = useState("");
   const [packingFilter, setPackingFilter] = useState("all");
   const [packingPage, setPackingPage] = useState(1);
@@ -3756,6 +3963,7 @@ const visiblePackingOrders = useMemo(() => {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
+      {showTracking && <TrackingModal onClose={() => setShowTracking(false)} onSave={onSaveTrackingCodes} />}
       <div className="pk-progress card">
         <div className="pk-progress-top">
           <b>Tiến độ đóng hàng</b>
@@ -3781,13 +3989,23 @@ const visiblePackingOrders = useMemo(() => {
 
           <button
             type="button"
+            className="icon-btn packing-toolbar-icon pk-track-icon"
+            onClick={() => setShowTracking(true)}
+            title="Thêm mã vận chuyển"
+            aria-label="Thêm mã vận chuyển"
+            style={{ marginLeft: "auto" }}
+          >
+            <span aria-hidden="true" style={{ fontSize: 18, lineHeight: 1 }}>🚚</span>
+          </button>
+
+          <button
+            type="button"
             className="icon-btn success packing-toolbar-icon"
             disabled={!visiblePackingOrders.length}
             onClick={handleDownloadShippingExcel}
             title={`Tải Excel (${visiblePackingOrders.length} khách hàng)`}
             aria-label={`Tải Excel ${visiblePackingOrders.length} khách hàng`}
             style={{
-              marginLeft: "auto",
               opacity: visiblePackingOrders.length ? 1 : .45,
               cursor: visiblePackingOrders.length ? "pointer" : "not-allowed",
             }}
@@ -3874,6 +4092,8 @@ const visiblePackingOrders = useMemo(() => {
                       <span>Tổng thu{group.totalShippingFee > 0 ? ` (gồm ship ${money(group.totalShippingFee)})` : ""}</span>
                       <b>{money(group.totalAmount)}</b>
                     </div>
+
+                    {group.trackingCode && <TrackingCode code={group.trackingCode} />}
 
                     <button type="button" className={group.packed ? "btn secondary pk-action" : "btn success pk-action"} onClick={() => onTogglePacked(group.phone, !group.packed)}>
                       {group.packed ? "↩ Chuyển về chưa đóng" : "✓ Đã đóng hàng"}
