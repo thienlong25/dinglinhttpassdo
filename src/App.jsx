@@ -1472,6 +1472,29 @@ async function confirmDeleteAdminProducts() {
     }
   }
 
+  async function handleSavePackingNote(phone, text) {
+    const key = normalizeSheetPhone(phone);
+    const targets = orders.filter((order) => order.status === "paid" && normalizeSheetPhone(order.buyerPhone) === key);
+    if (!targets.length) return false;
+    const note = String(text ?? "").trim();
+    try {
+      const now = Date.now();
+      for (let i = 0; i < targets.length; i += 400) {
+        const batch = writeBatch(db);
+        targets.slice(i, i + 400).forEach((order) => batch.update(doc(db, "orders", order.id), { packingNote: note, updatedAt: now }));
+        await batch.commit();
+      }
+      const ids = new Set(targets.map((order) => order.id));
+      setOrders((current) => current.map((item) => ids.has(item.id) ? { ...item, packingNote: note, updatedAt: now } : item));
+      showMessage(note ? "Đã lưu ghi chú." : "Đã xóa ghi chú.");
+      return true;
+    } catch (error) {
+      console.error("Lỗi lưu ghi chú:", error);
+      showMessage("Không lưu được ghi chú.");
+      return false;
+    }
+  }
+
   function requestDeletePackingOrder(order) {
     setPackingDeleteTarget({ type: "single", orders: [order] });
   }
@@ -2348,7 +2371,8 @@ async function confirmDeleteAdminProducts() {
         .admin-mode .admin-tab { white-space:nowrap; }
         @media (max-width:520px) {
           .admin-mode .packing-toolbar { flex-wrap:wrap !important; overflow:visible !important; }
-          .admin-mode .packing-toolbar .filter-pill { flex:1 1 auto !important; text-align:center; }
+          .admin-mode .packing-toolbar .filter-pill { flex:1 1 auto !important; text-align:center; padding:8px 2px !important; font-size:10.5px !important; letter-spacing:-.2px; white-space:nowrap; min-width:0; }
+          .admin-mode .packing-toolbar { gap:4px !important; padding:5px !important; }
           .admin-mode .packing-toolbar-icon { flex:1 1 calc(33.333% - 6px) !important; width:auto !important; height:38px !important; margin-left:0 !important; }
         }
         @media (max-width:520px) {
@@ -2460,6 +2484,35 @@ async function confirmDeleteAdminProducts() {
           .trk-code-text b { font-size:18px; }
           .trk-code { padding:12px 14px; }
         }
+                .pk-add-track { width:auto; justify-self:start; min-height:26px !important; height:26px; padding:0 10px !important; border-radius:9px; font-weight:700; font-size:11.5px; line-height:1; box-shadow:0 3px 8px -3px rgba(217,119,6,.45) !important; background:linear-gradient(135deg,#fde7b0,#fbbf24); color:#92580a; border:1px solid #f6c453; }
+        .pk-add-track:disabled { opacity:.45; cursor:not-allowed; filter:grayscale(.4); }
+        @media (min-width:1000px) { .pk-add-track { min-height:32px !important; height:32px; padding:0 14px !important; font-size:13px; border-radius:11px; } }
+                .packing-toolbar .filter-pill { display:inline-flex; align-items:center; justify-content:center; }
+        .pk-badge { min-width:18px; height:18px; padding:0 5px; margin-left:4px; font-size:10px; box-shadow:0 3px 7px -3px rgba(239,68,68,.7); }
+        @media (max-width:520px) { .admin-mode .packing-toolbar .filter-pill { padding:8px 4px !important; font-size:10.5px !important; } .pk-badge { min-width:16px; height:16px; padding:0 4px; margin-left:3px; font-size:9.5px; } }
+                .trk-code { gap:8px; padding:5px 8px; border-radius:11px; }
+        .trk-code-ico { width:24px; height:24px; border-radius:8px; font-size:13px; }
+        .trk-code-text { line-height:1.15; }
+        .trk-code-text small { font-size:10px; }
+        .trk-code-text b { font-size:12.5px; letter-spacing:.2px; }
+        .trk-code-copy { padding:4px 8px; font-size:11px; border-radius:8px; }
+        .pk-action.success { background:linear-gradient(180deg,#22c55e,#16a34a) !important; color:#fff !important; border:0 !important; box-shadow:0 8px 18px -6px rgba(22,163,74,.65), inset 0 1px 0 rgba(255,255,255,.3) !important; font-weight:800; }
+        .pk-action.success:hover { filter:brightness(1.05); transform:translateY(-1px); }
+        .pk-action.success:active { transform:translateY(1px); box-shadow:0 3px 8px -4px rgba(22,163,74,.7) !important; }
+        @media (min-width:1000px) { .trk-code-text b { font-size:14px; } .trk-code { padding:7px 10px; } }
+                .pk-action.success { background:linear-gradient(135deg,var(--brand),#0891b2) !important; box-shadow:0 8px 18px -6px rgba(14,116,144,.7), inset 0 1px 0 rgba(255,255,255,.25) !important; }
+        .pk-action.success:active { box-shadow:0 3px 8px -4px rgba(14,116,144,.7) !important; }
+        .pk-items-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+        .pk-note-btn { position:relative; flex:none; width:32px; height:32px; display:grid; place-items:center; border-radius:10px; border:1px solid var(--line,#e2e8f0); background:#fff; font-size:16px; line-height:1; cursor:pointer; padding:0; }
+        .pk-note-btn:hover { background:#f0fbfd; }
+        .pk-note-btn.has-note { background:#fff8e6; border-color:#fde7b0; }
+        .pk-note-dot { position:absolute; top:-4px; right:-4px; width:12px; height:12px; border-radius:50%; background:#ef4444; border:2px solid #fff; box-shadow:0 2px 5px -1px rgba(239,68,68,.7); }
+        .note-head-ico { background:#fff3c4; }
+        .note-area { width:100%; resize:vertical; min-height:110px; font:inherit; line-height:1.45; box-sizing:border-box; }
+        .note-actions { display:flex; gap:8px; margin-top:10px; justify-content:flex-end; }
+        .note-actions .btn { min-height:42px; }
+        .note-actions .trk-add { flex:1; }
+        @media (min-width:1000px) { .pk-note-btn { width:38px; height:38px; font-size:19px; } }
         `}</style>
 
       {toast && <div className="toast">{toast}</div>}
@@ -2667,6 +2720,7 @@ async function confirmDeleteAdminProducts() {
             setAdminScreen={setAdminScreen}
             handleTogglePackedByPhone={handleTogglePackedByPhone}
             handleSaveTrackingCodes={handleSaveTrackingCodes}
+            handleSavePackingNote={handleSavePackingNote}
             requestDeletePackingOrder={requestDeletePackingOrder}
             requestDeleteAllPackingOrders={requestDeleteAllPackingOrders}
             requestDeleteAdminProducts={requestDeleteAdminProducts}
@@ -3274,6 +3328,7 @@ function groupOrdersByPhone(orders) {
         totalShippingFee: 0,
         packed: true,
         trackingCode: "",
+        note: "",
       };
 
       current.buyerIg = current.buyerIg || order.buyerIg || "";
@@ -3284,6 +3339,7 @@ function groupOrdersByPhone(orders) {
       current.totalShippingFee += Number(order.shippingFee || 0);
       current.packed = current.packed && Boolean(order.packed);
       current.trackingCode = current.trackingCode || String(order.trackingCode || "").trim();
+      current.note = current.note || String(order.packingNote || "").trim();
       grouped.set(phone, current);
     });
 
@@ -3389,7 +3445,7 @@ function AdminProductCard({ product, handleEditProduct, handleSetProductStatus, 
   );
 }
 
-function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrders = [], activeOrders, closedOrders, showAdminClosedOrders, setShowAdminClosedOrders, productForm, setProductForm, handleAddProduct, handleDeleteProduct, handleEditProduct, cancelEditProduct, handleSetProductStatus, handleConfirmPaid, handleCancelOrder, settings, handleUpdatePaymentMinutes, adminProductSearch, setAdminProductSearch, adminStatusFilter, setAdminStatusFilter, productPage = 1, productHasNextPage = false, productLoading = false, onProductPrevPage, onProductNextPage, adminScreen, setAdminScreen, handleTogglePackedByPhone, requestDeletePackingOrder, requestDeleteAllPackingOrders, handleSaveTrackingCodes, requestDeleteAdminProducts, productStats = emptyProductStats(), rebuildProductStats }) {
+function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrders = [], activeOrders, closedOrders, showAdminClosedOrders, setShowAdminClosedOrders, productForm, setProductForm, handleAddProduct, handleDeleteProduct, handleEditProduct, cancelEditProduct, handleSetProductStatus, handleConfirmPaid, handleCancelOrder, settings, handleUpdatePaymentMinutes, adminProductSearch, setAdminProductSearch, adminStatusFilter, setAdminStatusFilter, productPage = 1, productHasNextPage = false, productLoading = false, onProductPrevPage, onProductNextPage, adminScreen, setAdminScreen, handleTogglePackedByPhone, requestDeletePackingOrder, requestDeleteAllPackingOrders, handleSaveTrackingCodes, handleSavePackingNote, requestDeleteAdminProducts, productStats = emptyProductStats(), rebuildProductStats }) {
   const adminKeyword = normalizeProductId(adminProductSearch);
   const packingOrders = useMemo(() => groupOrdersByPhone(closedOrders), [closedOrders]);
   const unpackedCount = packingOrders.filter((group) => !group.packed).length;
@@ -3455,7 +3511,7 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
       </div>
 
       {adminScreen === "packing" ? (
-        <PackingView packingOrders={packingOrders} onTogglePacked={handleTogglePackedByPhone} onRequestDeleteOrder={requestDeletePackingOrder} onRequestDeleteAll={requestDeleteAllPackingOrders} onSaveTrackingCodes={handleSaveTrackingCodes} />
+        <PackingView packingOrders={packingOrders} onTogglePacked={handleTogglePackedByPhone} onRequestDeleteOrder={requestDeletePackingOrder} onRequestDeleteAll={requestDeleteAllPackingOrders} onSaveTrackingCodes={handleSaveTrackingCodes} onSaveNote={handleSavePackingNote} />
       ) : adminScreen === "confirming" ? (
         <AdminConfirmOrdersView
           activeOrders={activeOrders}
@@ -3780,8 +3836,8 @@ function TrackingCode({ code }) {
   );
 }
 
-function TrackingModal({ onClose, onSave }) {
-  const [phone, setPhone] = useState("");
+function TrackingModal({ onClose, onSave, initialPhone = "" }) {
+  const [phone, setPhone] = useState(initialPhone);
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
@@ -3878,8 +3934,48 @@ function TrackingModal({ onClose, onSave }) {
   );
 }
 
-function PackingView({ packingOrders, onTogglePacked, onRequestDeleteOrder, onRequestDeleteAll, onSaveTrackingCodes }) {
+function NoteModal({ group, onClose, onSave }) {
+  const [text, setText] = useState(group.note || "");
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    const onKey = (event) => { if (event.key === "Escape") onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  async function submit(value) {
+    setBusy(true);
+    const ok = await onSave(group.phone, value);
+    setBusy(false);
+    if (ok) onClose();
+  }
+
+  return createPortal(
+    <div className="cfm-dialog-scrim trk-scrim" onClick={onClose} role="presentation">
+      <div className="trk-dialog" role="dialog" aria-modal="true" aria-labelledby="note-title" onClick={(event) => event.stopPropagation()}>
+        <button type="button" className="trk-x" onClick={onClose} aria-label="Đóng">✕</button>
+        <div className="trk-head">
+          <span className="trk-head-ico note-head-ico" aria-hidden="true">📝</span>
+          <div><h2 id="note-title">Ghi chú đơn</h2><p>{group.buyerIg || group.buyerFullName || group.phone} · chỉ admin thấy.</p></div>
+        </div>
+        <form className="trk-section" onSubmit={(event) => { event.preventDefault(); submit(text); }}>
+          <textarea className="input note-area" value={text} onChange={(event) => setText(event.target.value)} placeholder="Ví dụ: khách dặn gói riêng, giao giờ hành chính…" rows={5} maxLength={500} autoFocus />
+          <div className="note-actions">
+            {group.note && <button type="button" className="btn secondary" disabled={busy} onClick={() => submit("")}>Xóa ghi chú</button>}
+            <button type="submit" className="btn trk-add" disabled={busy}>Lưu ghi chú</button>
+          </div>
+        </form>
+      </div>
+    </div>,
+    document.body
+  );
+}
+
+function PackingView({ packingOrders, onTogglePacked, onRequestDeleteOrder, onRequestDeleteAll, onSaveTrackingCodes, onSaveNote }) {
   const [showTracking, setShowTracking] = useState(false);
+  const [noteKey, setNoteKey] = useState(null);
+  const [trackingPrefill, setTrackingPrefill] = useState("");
   const [query, setQuery] = useState("");
   const [packingFilter, setPackingFilter] = useState("all");
   const [packingPage, setPackingPage] = useState(1);
@@ -3889,12 +3985,13 @@ function PackingView({ packingOrders, onTogglePacked, onRequestDeleteOrder, onRe
   const allPackingOrderItems = packingOrders.flatMap((group) => group.orders);
   const unpackedCount = packingOrders.filter((group) => !group.packed).length;
   const packedCount = packingOrders.length - unpackedCount;
+  const noTrackingCount = packingOrders.filter((group) => !group.trackingCode).length;
 const normalizedQuery = query.trim().toLowerCase();
 const visiblePackingOrders = useMemo(() => {
   return packingOrders.filter((group) => {
     const matchStatus =
       packingFilter === "all" ||
-      (packingFilter === "packed" ? group.packed : !group.packed);
+      (packingFilter === "notrack" ? !group.trackingCode : packingFilter === "packed" ? group.packed : !group.packed);
 
     if (!normalizedQuery) return matchStatus;
 
@@ -3963,7 +4060,8 @@ const visiblePackingOrders = useMemo(() => {
 
   return (
     <div style={{ display: "grid", gap: 12 }}>
-      {showTracking && <TrackingModal onClose={() => setShowTracking(false)} onSave={onSaveTrackingCodes} />}
+      {noteKey && packingOrders.find((g) => g.phone === noteKey) && <NoteModal key={noteKey} group={packingOrders.find((g) => g.phone === noteKey)} onClose={() => setNoteKey(null)} onSave={onSaveNote} />}
+      {showTracking && <TrackingModal initialPhone={trackingPrefill} onClose={() => setShowTracking(false)} onSave={onSaveTrackingCodes} />}
       <div className="pk-progress card">
         <div className="pk-progress-top">
           <b>Tiến độ đóng hàng</b>
@@ -3978,19 +4076,22 @@ const visiblePackingOrders = useMemo(() => {
       <section className="card">
         <div className="packing-toolbar">
           <button className={packingFilter === "all" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("all")}>
-            Tất cả ({packingOrders.length})
+            Tất cả<span className="admin-badge pk-badge">{packingOrders.length}</span>
           </button>
           <button className={packingFilter === "unpacked" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("unpacked")}>
-            Chưa đóng ({unpackedCount})
+            Chưa đóng<span className="admin-badge pk-badge">{unpackedCount}</span>
           </button>
           <button className={packingFilter === "packed" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("packed")}>
-            Đã đóng ({packedCount})
+            Đã đóng<span className="admin-badge pk-badge">{packedCount}</span>
+          </button>
+          <button className={packingFilter === "notrack" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("notrack")}>
+            Chưa có mã<span className="admin-badge pk-badge">{noTrackingCount}</span>
           </button>
 
           <button
             type="button"
             className="icon-btn packing-toolbar-icon pk-track-icon"
-            onClick={() => setShowTracking(true)}
+            onClick={() => { setTrackingPrefill(""); setShowTracking(true); }}
             title="Thêm mã vận chuyển"
             aria-label="Thêm mã vận chuyển"
             style={{ marginLeft: "auto" }}
@@ -4080,7 +4181,13 @@ const visiblePackingOrders = useMemo(() => {
                     </div>
 
                     <div className="pk-items-wrap">
-                      <p className="pk-items-title">ID đã mua</p>
+                      <div className="pk-items-head">
+                        <p className="pk-items-title">ID đã mua</p>
+                        <button type="button" className={group.note ? "pk-note-btn has-note" : "pk-note-btn"} onClick={() => setNoteKey(group.phone)} title={group.note ? "Xem / sửa ghi chú" : "Thêm ghi chú"} aria-label={group.note ? "Xem hoặc sửa ghi chú" : "Thêm ghi chú"}>
+                          <span aria-hidden="true">📝</span>
+                          {group.note && <i className="pk-note-dot" aria-hidden="true" />}
+                        </button>
+                      </div>
                       <div className="pk-items">
                         {group.orders.map((order) => (
                           <span key={order.id} className="pk-chip"><b>{order.productCode}</b><small>{money(order.productPrice ?? order.amount)}</small></span>
@@ -4094,6 +4201,16 @@ const visiblePackingOrders = useMemo(() => {
                     </div>
 
                     {group.trackingCode && <TrackingCode code={group.trackingCode} />}
+                    {!group.trackingCode && (
+                      <button
+                        type="button"
+                        className="btn pk-add-track"
+                        title="Thêm mã vận chuyển cho khách này"
+                        onClick={() => { setTrackingPrefill(group.phone && group.phone !== "khong-co-sdt" ? group.phone : ""); setShowTracking(true); }}
+                      >
+                        🚚 Thêm mã vận chuyển
+                      </button>
+                    )}
 
                     <button type="button" className={group.packed ? "btn secondary pk-action" : "btn success pk-action"} onClick={() => onTogglePacked(group.phone, !group.packed)}>
                       {group.packed ? "↩ Chuyển về chưa đóng" : "✓ Đã đóng hàng"}
