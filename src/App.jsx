@@ -4076,16 +4076,16 @@ const visiblePackingOrders = useMemo(() => {
       <section className="card">
         <div className="packing-toolbar">
           <button className={packingFilter === "all" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("all")}>
-            Tất cả<span className="admin-badge pk-badge">{packingOrders.length}</span>
+            Tất cả{packingOrders.length > 0 && <span className="admin-badge pk-badge">{packingOrders.length}</span>}
           </button>
           <button className={packingFilter === "unpacked" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("unpacked")}>
-            Chưa đóng<span className="admin-badge pk-badge">{unpackedCount}</span>
+            Chưa đóng{unpackedCount > 0 && <span className="admin-badge pk-badge">{unpackedCount}</span>}
           </button>
           <button className={packingFilter === "packed" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("packed")}>
-            Đã đóng<span className="admin-badge pk-badge">{packedCount}</span>
+            Đã đóng{packedCount > 0 && <span className="admin-badge pk-badge">{packedCount}</span>}
           </button>
           <button className={packingFilter === "notrack" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("notrack")}>
-            Chưa có mã<span className="admin-badge pk-badge">{noTrackingCount}</span>
+            Chưa có mã{noTrackingCount > 0 && <span className="admin-badge pk-badge">{noTrackingCount}</span>}
           </button>
 
           <button
