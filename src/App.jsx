@@ -2112,6 +2112,22 @@ async function confirmDeleteAdminProducts() {
         .modal-backdrop { background:rgba(8,31,42,.5); backdrop-filter:blur(4px); animation:fade-in .2s ease; }
         .modal { border-radius:20px; padding:20px; box-shadow:0 24px 70px rgba(8,31,42,.35); animation:pop-in .28s var(--ease); }
         .modal-title-primary { background:linear-gradient(135deg,#0b5568,#0e7490); color:#fff; border-radius:14px; }
+        .danger-modal { max-width:380px; padding:26px 22px 20px; text-align:center; border-radius:24px; }
+        .dm-icon { width:68px; height:68px; margin:0 auto 14px; border-radius:50%; display:grid; place-items:center; color:#dc2626; background:radial-gradient(circle at 30% 25%,#fff1f1,#fecaca); box-shadow:0 0 0 8px #fef2f2, 0 10px 24px -8px rgba(220,38,38,.5); }
+        .dm-title { margin:0 0 12px; font-size:21px; font-weight:800; color:#0f172a; }
+        .dm-count { display:flex; flex-direction:column; align-items:center; gap:2px; margin-bottom:10px; }
+        .dm-count b { font-size:44px; line-height:1; font-weight:900; color:#dc2626; }
+        .dm-count span { font-size:13px; color:#64748b; font-weight:600; }
+        .dm-chips { display:flex; flex-wrap:wrap; justify-content:center; gap:6px; margin-bottom:14px; }
+        .dm-chip { padding:5px 10px; border-radius:999px; font-size:12px; font-weight:700; }
+        .dm-chip.ok { background:#dcfce7; color:#166534; }
+        .dm-chip.sold { background:#e2e8f0; color:#334155; }
+        .dm-chip.hold { background:#fef3c7; color:#92400e; }
+        .dm-warn { display:flex; gap:10px; align-items:flex-start; text-align:left; padding:11px 13px; border-radius:14px; background:#fff7ed; border:1px solid #fed7aa; color:#9a3412; margin-bottom:18px; }
+        .dm-warn p { margin:0; font-size:13px; line-height:1.45; }
+        .dm-actions { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+        .dm-actions .btn { min-height:46px; justify-content:center; font-weight:800; border-radius:14px; }
+        .dm-confirm { background:linear-gradient(135deg,#ef4444,#b91c1c); color:#fff; border:0; box-shadow:0 10px 22px -8px rgba(220,38,38,.65); }
         .empty-state { background:#fff; border:1.5px dashed #cfe1e7; border-radius:16px; color:var(--muted); }
         @keyframes toast-in { from { opacity:0; margin-top:-8px; } to { opacity:1; margin-top:0; } }
         @keyframes fade-in { from { opacity:0; } to { opacity:1; } }
@@ -2531,17 +2547,36 @@ async function confirmDeleteAdminProducts() {
       )}
 
       {adminBulkDeleteTarget && (
-        <div className="modal-backdrop">
-          <div className="modal">
-            <h2>Xác nhận xóa tất cả</h2>
-            <p>Bạn chắc chắn muốn xóa <b>{adminBulkDeleteTarget.products.length}</b> sản phẩm đang hiển thị?</p>
-            <p className="muted">Các đơn đang chờ liên quan đến những sản phẩm này sẽ bị hủy. Thao tác này không thể hoàn tác.</p>
-            <div className="row" style={{ justifyContent: "flex-end", marginTop: 14 }}>
-              <button className="btn secondary" onClick={() => setAdminBulkDeleteTarget(null)}>Không xóa</button>
-              <button className="btn danger" onClick={confirmDeleteAdminProducts}>Xóa tất cả</button>
+        (() => {
+          const list = adminBulkDeleteTarget.products;
+          const soldCount = list.filter((p) => p.status === "sold").length;
+          const availCount = list.filter((p) => p.status === "available").length;
+          const holdCount = list.length - soldCount - availCount;
+          return (
+            <div className="modal-backdrop" onClick={() => setAdminBulkDeleteTarget(null)}>
+              <div className="modal danger-modal" role="alertdialog" aria-modal="true" aria-labelledby="bulk-del-title" onClick={(event) => event.stopPropagation()}>
+                <div className="dm-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="30" height="30"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                </div>
+                <h2 id="bulk-del-title" className="dm-title">Xóa tất cả sản phẩm?</h2>
+                <div className="dm-count"><b>{list.length}</b><span>sản phẩm sẽ bị xóa vĩnh viễn</span></div>
+                <div className="dm-chips">
+                  <span className="dm-chip ok">Còn hàng · {availCount}</span>
+                  <span className="dm-chip sold">Đã bán · {soldCount}</span>
+                  {holdCount > 0 && <span className="dm-chip hold">Đang giữ · {holdCount}</span>}
+                </div>
+                <div className="dm-warn">
+                  <span aria-hidden="true">⚠️</span>
+                  <p>Các đơn đang chờ liên quan sẽ bị hủy. Thao tác này <b>không thể hoàn tác</b>.</p>
+                </div>
+                <div className="dm-actions">
+                  <button className="btn secondary" autoFocus onClick={() => setAdminBulkDeleteTarget(null)}>Giữ lại</button>
+                  <button className="btn dm-confirm" onClick={confirmDeleteAdminProducts}>Xóa tất cả</button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
+          );
+        })()
       )}
 
       {packingDeleteTarget && (
@@ -3577,8 +3612,8 @@ function AdminView({ adminUnlocked, pin, setPin, loginAdmin, products, holdOrder
               <section className="card">
                 <div className="between" style={{ marginBottom: 10 }}>
                   <h2 style={{ margin: 0 }}>Sản phẩm</h2>
-                  {/* Ẩn "Xóa tất cả" khi đang lọc chờ thanh toán để tránh xóa nhầm sản phẩm đang có người giữ */}
-                  {!isPendingPayView && <button className="btn danger small" disabled={!adminVisibleProducts.length} style={{ opacity: adminVisibleProducts.length ? 1 : .5, cursor: adminVisibleProducts.length ? "pointer" : "not-allowed" }} onClick={() => requestDeleteAdminProducts?.(adminVisibleProducts)}>Xóa tất cả</button>}
+                  {/* Luôn hiển thị; bấm sẽ hỏi xác nhận rồi xóa TOÀN BỘ sản phẩm */}
+                  <button className="btn danger small" onClick={() => requestDeleteAdminProducts?.()}>Xóa tất cả</button>
                 </div>
                 <div className="admin-filter-pills" role="group" aria-label="Lọc sản phẩm">
                   <button type="button" className={!isPendingPayView ? "filter-pill active" : "filter-pill"} onClick={() => setAdminStatusFilter("all")}>Tìm theo ID</button>
@@ -3978,6 +4013,7 @@ function PackingView({ packingOrders, onTogglePacked, onRequestDeleteOrder, onRe
   const [trackingPrefill, setTrackingPrefill] = useState("");
   const [query, setQuery] = useState("");
   const [packingFilter, setPackingFilter] = useState("all");
+  const [filterOpen, setFilterOpen] = useState(false);
   const [packingPage, setPackingPage] = useState(1);
   const [copiedPhone, setCopiedPhone] = useState("");
 
@@ -3986,14 +4022,19 @@ function PackingView({ packingOrders, onTogglePacked, onRequestDeleteOrder, onRe
   const unpackedCount = packingOrders.filter((group) => !group.packed).length;
   const packedCount = packingOrders.length - unpackedCount;
   const noTrackingCount = packingOrders.filter((group) => !group.trackingCode).length;
+  const noteCount = packingOrders.filter((group) => String(group.note || "").trim()).length;
 const normalizedQuery = query.trim().toLowerCase();
 const visiblePackingOrders = useMemo(() => {
   return packingOrders.filter((group) => {
+    const hasNote = Boolean(String(group.note || "").trim());
     const matchStatus =
       packingFilter === "all" ||
-      (packingFilter === "notrack" ? !group.trackingCode : packingFilter === "packed" ? group.packed : !group.packed);
+      (packingFilter === "note" ? hasNote : packingFilter === "notrack" ? !group.trackingCode : packingFilter === "packed" ? group.packed : !group.packed);
 
     if (!normalizedQuery) return matchStatus;
+
+    // Tìm theo nội dung ghi chú của đơn
+    if (matchStatus && String(group.note || "").toLowerCase().includes(normalizedQuery)) return true;
 
     const matchId = isNumericSearch(normalizedQuery)
       ? group.orders.some(
@@ -4075,19 +4116,6 @@ const visiblePackingOrders = useMemo(() => {
 
       <section className="card">
         <div className="packing-toolbar">
-          <button className={packingFilter === "all" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("all")}>
-            Tất cả{packingOrders.length > 0 && <span className="admin-badge pk-badge">{packingOrders.length}</span>}
-          </button>
-          <button className={packingFilter === "unpacked" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("unpacked")}>
-            Chưa đóng{unpackedCount > 0 && <span className="admin-badge pk-badge">{unpackedCount}</span>}
-          </button>
-          <button className={packingFilter === "packed" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("packed")}>
-            Đã đóng{packedCount > 0 && <span className="admin-badge pk-badge">{packedCount}</span>}
-          </button>
-          <button className={packingFilter === "notrack" ? "filter-pill active" : "filter-pill"} onClick={() => setPackingFilter("notrack")}>
-            Chưa có mã{noTrackingCount > 0 && <span className="admin-badge pk-badge">{noTrackingCount}</span>}
-          </button>
-
           <button
             type="button"
             className="icon-btn packing-toolbar-icon pk-track-icon"
@@ -4134,15 +4162,51 @@ const visiblePackingOrders = useMemo(() => {
           </button>
         </div>
 
-        <div style={{ display: "grid", gap: 8, marginBottom: 12 }}>
-          <div className="search-box" style={{ width: "100%" }}>
+        <div className="pk-search-row" style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 12 }}>
+          <div className="search-box" style={{ flex: 1 }}>
             <SearchIcon />
             <input
               className="input search-input"
               value={query}
               onChange={(event) => setQuery(event.target.value)}
-              placeholder="Nhập chính xác ID hoặc tên người mua..."
+              placeholder="Nhập ID, tên người mua hoặc nội dung ghi chú..."
             />
+          </div>
+          <div style={{ position: "relative", flex: "0 0 auto" }}>
+            <button
+              type="button"
+              className="icon-btn pk-filter-btn"
+              style={{ width: 44, height: 44, position: "relative", ...(packingFilter !== "all" ? { background: "#0e7490", color: "#fff", borderColor: "#0e7490" } : null) }}
+              onClick={() => setFilterOpen((open) => !open)}
+              title="Lọc đơn"
+              aria-label="Lọc đơn"
+              aria-haspopup="true"
+              aria-expanded={filterOpen}
+            >
+              <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true">
+                <path d="M3 5h18l-7 8v6l-4-2v-4L3 5z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              {packingFilter !== "all" && <i className="pk-note-dot" aria-hidden="true" />}
+            </button>
+            {filterOpen && (
+              <>
+                <div onClick={() => setFilterOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 40 }} />
+                <div role="menu" aria-label="Lọc đơn đóng hàng" style={{ position: "absolute", right: 0, top: "calc(100% + 6px)", zIndex: 41, minWidth: 200, padding: 6, background: "#fff", border: "1px solid #b3ebf2", borderRadius: 14, boxShadow: "0 14px 32px rgba(15,23,42,.18)", display: "grid", gap: 2 }}>
+                  {[
+                    ["all", "Tất cả", packingOrders.length],
+                    ["unpacked", "Chưa đóng", unpackedCount],
+                    ["packed", "Đã đóng", packedCount],
+                    ["notrack", "Chưa có mã", noTrackingCount],
+                    ["note", "📝 Có ghi chú", noteCount],
+                  ].map(([key, label, count]) => (
+                    <button key={key} type="button" role="menuitemradio" aria-checked={packingFilter === key} className={packingFilter === key ? "filter-pill active" : "filter-pill"} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, textAlign: "left", width: "100%" }} onClick={() => { setPackingFilter(key); setFilterOpen(false); }}>
+                      <span>{label}</span>
+                      <span style={{ opacity: .75, fontSize: 12 }}>{count}</span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
           </div>
         </div>
 
